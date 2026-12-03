@@ -3,6 +3,7 @@ import { adminAuth } from '../lib/firebase-admin.ts';
 import { DecodedIdToken } from 'firebase-admin/auth';
 import { getOrCreateUser } from '../db/users.ts';
 import { db } from '../server/db.js';
+import { hasTrustedVerifiedEmail } from '../server/security.ts';
 
 export type MarketplaceRole = 'customer' | 'seller' | 'admin';
 
@@ -17,8 +18,13 @@ const ADMIN_EMAILS = new Set(['bansalshubham662@gmail.com']);
 
 async function resolveUserContext(req: AuthRequest, decodedToken: DecodedIdToken) {
   req.user = decodedToken;
-  const email = (decodedToken.email || '').toLowerCase();
-  let resolvedRole: MarketplaceRole = ADMIN_EMAILS.has(email) ? 'admin' : 'customer';
+  const email = (decodedToken.email || '').trim().toLowerCase();
+  const isVerifiedEmail = hasTrustedVerifiedEmail({
+    email,
+    emailVerified: decodedToken.email_verified,
+  });
+  let resolvedRole: MarketplaceRole =
+    isVerifiedEmail && ADMIN_EMAILS.has(email) ? 'admin' : 'customer';
 
   try {
     const sqlUser = await getOrCreateUser(
@@ -38,7 +44,7 @@ async function resolveUserContext(req: AuthRequest, decodedToken: DecodedIdToken
     console.error('SQL user synchronization warning:', syncError);
   }
 
-  if (email) {
+  if (isVerifiedEmail && email) {
     const matchedSeller = await db.getSellerByEmail(email);
     if (matchedSeller) {
       req.sellerId = matchedSeller.id;
@@ -110,13 +116,32 @@ export const requireRole = (...allowedRoles: MarketplaceRole[]) => {
   };
 };
 
-export function createRateLimiter(options: { windowMs: number; max: number }) {
+export function createRateLimiter(options: { windowMs: number; max: number; maxKeys?: number }) {
   const hits = new Map<string, number[]>();
+  const maxKeys = options.maxKeys ?? 5000;
 
   return (req: Request, res: Response, next: NextFunction) => {
     const key = req.ip || req.socket.remoteAddress || 'global';
     const now = Date.now();
     const cutoff = now - options.windowMs;
+
+    if (hits.size >= maxKeys && !hits.has(key)) {
+      for (const [k, timestamps] of hits.entries()) {
+        const active = timestamps.filter((ts) => ts > cutoff);
+        if (active.length === 0) {
+          hits.delete(k);
+        } else {
+          hits.set(k, active);
+        }
+      }
+      if (hits.size >= maxKeys) {
+        const oldestKey = hits.keys().next().value;
+        if (oldestKey !== undefined) {
+          hits.delete(oldestKey);
+        }
+      }
+    }
+
     const recent = (hits.get(key) || []).filter((ts) => ts > cutoff);
 
     if (recent.length >= options.max) {
@@ -130,4 +155,4 @@ export function createRateLimiter(options: { windowMs: number; max: number }) {
     hits.set(key, recent);
     return next();
   };
-};
+}

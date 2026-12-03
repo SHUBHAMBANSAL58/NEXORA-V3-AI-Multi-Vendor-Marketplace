@@ -22,7 +22,7 @@ interface FeaturedProductCardProps {
 export const FeaturedProductCard: React.FC<FeaturedProductCardProps> = ({
   product,
   onAddToCart,
-  onAddToWishlist,
+  onAddToWishlist: _onAddToWishlist,
 }) => {
   const [selectedVariant, setSelectedVariant] = useState<ProductVariant>(
     product.variants[0]

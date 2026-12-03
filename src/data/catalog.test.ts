@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert';
-import { PRODUCTS_CATALOG, EXPANDED_CATEGORIES } from './productsCatalog.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import { PRODUCTS_CATALOG } from './productsCatalog.js';
 import { db } from '../server/db.js';
 
 test('Product catalog contains exactly 60 fully formed products', () => {
@@ -16,9 +18,18 @@ test('Product catalog contains 10 products across all 6 main categories', () => 
   }
 });
 
-test('All 60 products have real photograph URLs (no empty or placeholder strings)', () => {
+test('All 60 products have real photograph URLs (HTTPS or existing local asset)', () => {
   for (const prod of PRODUCTS_CATALOG) {
-    assert.ok(prod.image && prod.image.startsWith('https://'), `Product ${prod.id} must have HTTPS image URL`);
+    const isRemote = prod.image.startsWith('https://');
+    const isLocalAsset = prod.image.startsWith('/assets/');
+    assert.ok(
+      Boolean(prod.image) && (isRemote || isLocalAsset),
+      `Product ${prod.id} must have an HTTPS URL or local /assets/ image path`
+    );
+    if (isLocalAsset) {
+      const localPath = path.join(process.cwd(), 'public', prod.image.replace(/^\//, ''));
+      assert.ok(fs.existsSync(localPath), `Local asset missing for ${prod.id}: ${localPath}`);
+    }
     assert.ok(prod.pricePaise > 0, `Product ${prod.id} price must be > 0`);
     assert.ok(prod.seller && prod.seller.storeName, `Product ${prod.id} must have verified seller`);
     assert.ok(prod.stock > 0, `Product ${prod.id} stock must be positive`);

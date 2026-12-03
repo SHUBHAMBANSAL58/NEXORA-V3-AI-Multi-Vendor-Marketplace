@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { X, RotateCcw, Check, Calendar, AlertCircle, ShieldCheck } from 'lucide-react';
+import { X, RotateCcw, Check, Calendar } from 'lucide-react';
 import { UserOrder, UserProfile, OrderReturnInfo } from '../types/index.js';
 import { formatCurrencyINR } from '../utils/formatters.js';
 

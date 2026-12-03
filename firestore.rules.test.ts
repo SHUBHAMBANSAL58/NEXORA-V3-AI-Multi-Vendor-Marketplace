@@ -46,6 +46,8 @@ test('Firestore security rules include Eight Pillars guards and zero blanket rea
   assert.match(rulesContent, /match \/\{document=\*\*\}\s*\{\s*allow read, write: if false;/);
   assert.match(rulesContent, /request\.auth\.token\.email_verified == true/);
   assert.match(rulesContent, /incoming\(\)\.diff\(existing\(\)\)\.affectedKeys\(\)\.hasOnly\(/);
+  assert.match(rulesContent, /incoming\(\)\.diff\(existing\(\)\)\.affectedKeys\(\)\.hasOnly\(\['displayName', 'updatedAt'\]\)/);
+  assert.match(rulesContent, /incoming\(\)\.role == 'customer' && incoming\(\)\.tier == 'Silver' && incoming\(\)\.loyaltyPoints == 0/);
   assert.match(rulesContent, /existing\(\)\.status != 'cancelled'/);
   assert.doesNotMatch(rulesContent, /allow read:\s*if\s*isSignedIn\(\);/);
   assert.doesNotMatch(rulesContent, /allow list:\s*if\s*isSignedIn\(\);/);

@@ -12,7 +12,6 @@ import {
   Send,
 } from 'lucide-react';
 import { CatalogProduct } from '../types/index.js';
-import { formatCurrencyINR } from '../utils/formatters.js';
 
 interface SocialSharePanelProps {
   product: CatalogProduct;
@@ -25,7 +24,6 @@ export const SocialSharePanel: React.FC<SocialSharePanelProps> = ({ product, onL
   // Determine canonical product link
   const origin = typeof window !== 'undefined' ? window.location.origin : 'https://nexora.market';
   const shareUrl = `${origin}/?product=${product.id}#${product.categorySlug || 'catalog'}`;
-  const shareText = `Discover ${product.title} on NEXORA Marketplace. ${product.tagline} · ${formatCurrencyINR(product.pricePaise)}`;
 
   const handleCopyLink = async () => {
     let success = false;

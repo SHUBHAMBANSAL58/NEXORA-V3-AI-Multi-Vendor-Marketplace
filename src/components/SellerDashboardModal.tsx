@@ -10,7 +10,6 @@ import {
   Trash2,
   AlertCircle,
   ArrowRight,
-  IndianRupee,
   Eye,
   EyeOff,
 } from 'lucide-react';
@@ -29,6 +28,7 @@ import {
   getProductHsnCode,
   validateGstin,
 } from '../utils/commerceFeatures.js';
+import { SafeImage } from './SafeImage.js';
 
 interface SellerDashboardModalProps {
   isOpen: boolean;
@@ -194,15 +194,20 @@ export const SellerDashboardModal: React.FC<SellerDashboardModalProps> = ({
             sellerId: seller.id,
           }),
         });
-        if (resp.ok) {
-          const payload = await resp.json();
-          if (payload?.success && payload.data) {
-            createdFromServer = payload.data;
-          }
+        const payload = await resp.json().catch(() => null);
+        if (!resp.ok) {
+          setFormError(payload?.error || 'Could not publish product with your account permissions.');
+          setIsSubmitting(false);
+          return;
+        }
+        if (payload?.success && payload.data) {
+          createdFromServer = payload.data;
         }
       }
     } catch {
-      // Fallback to synced local/sandbox listing cleanly
+      setFormError('Network error while publishing product. Please try again.');
+      setIsSubmitting(false);
+      return;
     }
 
     const newProduct: CatalogProductWithMeta = createdFromServer || {
@@ -257,7 +262,11 @@ export const SellerDashboardModal: React.FC<SellerDashboardModalProps> = ({
     setSku('');
     setDescription('');
     setIsSubmitting(false);
-    onNotifyToast(`Published "${newProduct.title}" to live marketplace storefront.`);
+    onNotifyToast(
+      createdFromServer
+        ? `Published "${newProduct.title}" to live marketplace storefront.`
+        : `Preview SKU "${newProduct.title}" added locally (Sign in with Google for server persistence).`
+    );
   };
 
   const handleOnboardSubmit = async (e: React.FormEvent) => {
@@ -289,13 +298,16 @@ export const SellerDashboardModal: React.FC<SellerDashboardModalProps> = ({
             email: user.email,
           }),
         });
-        if (resp.ok) {
-          const payload = await resp.json();
-          if (payload?.success) createdSeller = payload.data;
+        const payload = await resp.json().catch(() => null);
+        if (!resp.ok) {
+          setOnboardError(payload?.error || 'Could not submit vendor onboarding request.');
+          return;
         }
+        if (payload?.success) createdSeller = payload.data;
       }
     } catch {
-      // Sandbox fallback
+      setOnboardError('Network error while submitting seller onboarding.');
+      return;
     }
 
     const newSeller: SellerProfile = createdSeller || {
@@ -316,72 +328,96 @@ export const SellerDashboardModal: React.FC<SellerDashboardModalProps> = ({
     onOnboardSeller(newSeller);
     setStoreName('');
     setGstin('');
-    onNotifyToast(`Application submitted for ${newSeller.storeName}. Pending Admin Governance review.`);
+    onNotifyToast(
+      createdSeller
+        ? `Application submitted for ${newSeller.storeName}. Pending Admin Governance review.`
+        : `Preview onboarding created for ${newSeller.storeName} (Sign in with Google for server approval queue).`
+    );
   };
 
   const syncSellerProductUpdate = async (productId: string, updates: Partial<CatalogProductWithMeta>) => {
-    onUpdateProduct(productId, updates);
-    if (!getAuthHeaders) return;
     try {
-      const headers = await getAuthHeaders();
-      if (!headers.Authorization) return;
-      await fetch(`/api/v1/seller/products/${encodeURIComponent(productId)}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json', ...headers },
-        body: JSON.stringify(updates),
-      });
+      const headers = getAuthHeaders ? await getAuthHeaders() : {};
+      if (headers.Authorization) {
+        const resp = await fetch(`/api/v1/seller/products/${encodeURIComponent(productId)}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json', ...headers },
+          body: JSON.stringify(updates),
+        });
+        const payload = await resp.json().catch(() => null);
+        if (!resp.ok) {
+          onNotifyToast(payload?.error || 'Unable to update SKU on server.');
+          return;
+        }
+      }
+      onUpdateProduct(productId, updates);
     } catch {
-      // keep responsive UI state on offline/sandbox runs
+      onNotifyToast('Network error while updating SKU.');
     }
   };
 
   const syncSellerProductDelete = async (productId: string, title: string) => {
-    onDeleteProduct(productId);
-    onNotifyToast(`Removed ${title} from seller catalog.`);
-    if (!getAuthHeaders) return;
     try {
-      const headers = await getAuthHeaders();
-      if (!headers.Authorization) return;
-      await fetch(`/api/v1/seller/products/${encodeURIComponent(productId)}`, {
-        method: 'DELETE',
-        headers,
-      });
+      const headers = getAuthHeaders ? await getAuthHeaders() : {};
+      if (headers.Authorization) {
+        const resp = await fetch(`/api/v1/seller/products/${encodeURIComponent(productId)}`, {
+          method: 'DELETE',
+          headers,
+        });
+        const payload = await resp.json().catch(() => null);
+        if (!resp.ok) {
+          onNotifyToast(payload?.error || `Not authorized to delete ${title}.`);
+          return;
+        }
+      }
+      onDeleteProduct(productId);
+      onNotifyToast(`Removed ${title} from seller catalog.`);
     } catch {
-      // keep responsive UI state
+      onNotifyToast(`Network error while removing ${title}.`);
     }
   };
 
   const syncSellerOrderStage = async (orderId: string, nextStage: OrderStage) => {
-    onUpdateOrderStage(orderId, nextStage);
-    onNotifyToast(`Order ${orderId} advanced to ${nextStage}.`);
-    if (!getAuthHeaders) return;
     try {
-      const headers = await getAuthHeaders();
-      if (!headers.Authorization) return;
-      await fetch(`/api/v1/seller/orders/${encodeURIComponent(orderId)}/status`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json', ...headers },
-        body: JSON.stringify({ trackingStage: nextStage }),
-      });
+      const headers = getAuthHeaders ? await getAuthHeaders() : {};
+      if (headers.Authorization) {
+        const resp = await fetch(`/api/v1/seller/orders/${encodeURIComponent(orderId)}/status`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json', ...headers },
+          body: JSON.stringify({ trackingStage: nextStage }),
+        });
+        const payload = await resp.json().catch(() => null);
+        if (!resp.ok) {
+          onNotifyToast(payload?.error || `Could not advance order ${orderId}.`);
+          return;
+        }
+      }
+      onUpdateOrderStage(orderId, nextStage);
+      onNotifyToast(`Order ${orderId} advanced to ${nextStage}.`);
     } catch {
-      // keep responsive UI state
+      onNotifyToast(`Network error while updating order ${orderId}.`);
     }
   };
 
   const syncSellerInquiryStatus = async (inquiryId: string, status: BulkOrderInquiry['status'], toastMsg: string) => {
-    onUpdateBulkInquiryStatus(inquiryId, status);
-    onNotifyToast(toastMsg);
-    if (!getAuthHeaders) return;
     try {
-      const headers = await getAuthHeaders();
-      if (!headers.Authorization) return;
-      await fetch(`/api/v1/seller/inquiries/${encodeURIComponent(inquiryId)}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json', ...headers },
-        body: JSON.stringify({ status }),
-      });
+      const headers = getAuthHeaders ? await getAuthHeaders() : {};
+      if (headers.Authorization) {
+        const resp = await fetch(`/api/v1/seller/inquiries/${encodeURIComponent(inquiryId)}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json', ...headers },
+          body: JSON.stringify({ status }),
+        });
+        const payload = await resp.json().catch(() => null);
+        if (!resp.ok) {
+          onNotifyToast(payload?.error || 'Could not update inquiry status.');
+          return;
+        }
+      }
+      onUpdateBulkInquiryStatus(inquiryId, status);
+      onNotifyToast(toastMsg);
     } catch {
-      // keep responsive UI state
+      onNotifyToast('Network error while updating bulk inquiry.');
     }
   };
 
@@ -674,9 +710,10 @@ export const SellerDashboardModal: React.FC<SellerDashboardModalProps> = ({
                       className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/50 flex flex-wrap items-center justify-between gap-3"
                     >
                       <div className="flex items-center gap-3 min-w-0 flex-1">
-                        <img
+                        <SafeImage
                           src={p.image}
                           alt={p.title}
+                          compactFallback
                           className="w-12 h-12 rounded-lg object-cover border border-slate-200 dark:border-slate-700 shrink-0"
                         />
                         <div className="min-w-0">

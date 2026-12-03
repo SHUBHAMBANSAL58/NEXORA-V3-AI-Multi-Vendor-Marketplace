@@ -293,7 +293,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
             type="button"
             disabled={isSoldOut}
             onClick={handleAdd}
-            className={`px-3.5 py-2 rounded-full text-xs font-semibold transition-all flex items-center gap-1.5 shadow-xs ${
+            className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition-all flex items-center gap-1.5 shadow-xs ${
               isSoldOut
                 ? 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400 cursor-not-allowed'
                 : isAdding

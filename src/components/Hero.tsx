@@ -2,8 +2,6 @@ import React, { useState } from 'react';
 import {
   ArrowRight,
   Sparkles,
-  Shield,
-  Layers,
   Flame,
   CheckCircle2,
   ExternalLink,

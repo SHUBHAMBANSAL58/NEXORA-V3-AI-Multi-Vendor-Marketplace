@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import http from 'node:http';
 import express, { NextFunction, Request, Response } from 'express';
 import cors from 'cors';
 import dotenv from 'dotenv';
@@ -10,8 +11,14 @@ import { db } from './src/server/db.js';
 import { orchestrator } from './src/server/orchestrator.js';
 import { generateNovaReply } from './src/server/novaService.js';
 import {
+  buildViteServerOptions,
+  resolveServerHost,
+  resolveServerPort,
+} from './src/server/runtimeConfig.ts';
+import {
   AuthRequest,
   createRateLimiter,
+  optionalAuth,
   requireAuth,
   requireRole,
 } from './src/middleware/auth.ts';
@@ -23,7 +30,13 @@ import {
   saveUserOrder,
   updateUserOrderStateSql,
 } from './src/db/orders.ts';
-import { canUserAccessOrder, verifyRazorpayWebhookRequest } from './src/server/security.ts';
+import {
+  canSellerManageResource,
+  canUserAccessOrder,
+  hasTrustedVerifiedEmail,
+  validateAndResolveOrderItems,
+  verifyRazorpayWebhookRequest,
+} from './src/server/security.ts';
 import { getOrCreateUser, getUserByUid, updateUserLoyaltyAndWallet } from './src/db/users.ts';
 import {
   applyOrderWalletAndPoints,
@@ -33,6 +46,7 @@ import {
   validateIndianPinCode,
   validateNewsletterEmail,
 } from './src/utils/commerceFeatures.js';
+import { isSafeImageUrl } from './src/utils/imageLoader.js';
 
 dotenv.config();
 
@@ -40,42 +54,61 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
-const PORT = Number(process.env.PORT) || 3000;
+app.set('trust proxy', 1);
+
+const PORT = resolveServerPort();
+const HOST = resolveServerHost();
 const isProduction = process.env.NODE_ENV === 'production';
 
-// Security Headers & Scoped CORS Middleware (iframe-compatible)
+// Security Headers & Strictly Scoped CORS Middleware (same-host + explicit allowlist)
+const extraAllowedOrigins = (process.env.ALLOWED_ORIGINS || '')
+  .split(',')
+  .map((o) => o.trim())
+  .filter(Boolean);
+
 const allowedOrigins = new Set(
   [
     'http://localhost:3000',
     'http://127.0.0.1:3000',
     process.env.APP_URL,
+    ...extraAllowedOrigins,
   ].filter((origin): origin is string => Boolean(origin))
 );
 
 app.use((_req: Request, res: Response, next: NextFunction) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader(
+    'Permissions-Policy',
+    'camera=(), geolocation=(), payment=(), usb=(), microphone=(self)'
+  );
   next();
 });
 
 app.use(
-  cors({
-    origin(origin, callback) {
-      if (
-        !origin ||
-        allowedOrigins.has(origin) ||
-        origin.endsWith('.run.app') ||
-        origin.endsWith('.googleusercontent.com')
-      ) {
-        callback(null, true);
-      } else {
-        callback(null, false);
-      }
-    },
-    credentials: true,
+  cors((req, callback) => {
+    const origin = req.header('Origin');
+    if (!origin) {
+      return callback(null, { origin: true, credentials: true });
+    }
+    const reqHost = req.get('host');
+    const matchesSameHost = Boolean(
+      reqHost && (origin === `https://${reqHost}` || origin === `http://${reqHost}`)
+    );
+    if (allowedOrigins.has(origin) || matchesSameHost) {
+      return callback(null, { origin: true, credentials: true });
+    }
+    return callback(null, { origin: false });
   })
 );
-app.use(express.json({ limit: '1mb' }));
+app.use(
+  express.json({
+    limit: '1mb',
+    verify: (req, _res, buf) => {
+      (req as Request & { rawBody?: Buffer }).rawBody = buf;
+    },
+  })
+);
 
 // Rate Limiters
 const aiLimiter = createRateLimiter({ windowMs: 60_000, max: 30 });
@@ -91,7 +124,7 @@ const NovaChatSchema = z.object({
     .array(
       z.object({
         role: z.enum(['user', 'assistant']),
-        text: z.string(),
+        text: z.string().trim().min(1).max(1000),
       })
     )
     .max(20)
@@ -99,8 +132,12 @@ const NovaChatSchema = z.object({
 });
 
 const OrderItemSchema = z.object({
-  title: z.string().min(1),
-  image: z.string().min(1),
+  title: z.string().min(1).max(180),
+  image: z
+    .string()
+    .min(1)
+    .max(512)
+    .refine((val) => isSafeImageUrl(val), 'Invalid item image URL.'),
   pricePaise: z.number().int().nonnegative(),
   quantity: z.number().int().positive().max(100),
 });
@@ -199,7 +236,12 @@ const SellerProductSchema = z.object({
   sku: z.string().trim().max(40).optional(),
   tagline: z.string().trim().max(180).optional(),
   description: z.string().trim().min(10).max(1500),
-  image: z.string().trim().min(1),
+  image: z
+    .string()
+    .trim()
+    .min(1)
+    .max(512)
+    .refine((val) => isSafeImageUrl(val), 'Invalid or unsafe image URL.'),
   hsnCode: z.string().trim().max(16).optional(),
   sellerId: z.string().trim().optional(),
 });
@@ -241,6 +283,48 @@ const CategoryCreateSchema = z.object({
   description: z.string().trim().max(200).optional(),
   hsnDefault: z.string().trim().max(16).optional(),
   gstRate: z.number().int().min(0).max(28).optional(),
+});
+
+const PaymentCreateOrderSchema = z.object({
+  amountPaise: z.number().int().min(100, 'Minimum payment is ₹1.00').max(100_000_000),
+});
+
+const PaymentVerifySchema = z.object({
+  razorpay_order_id: z.string().trim().min(1).max(120).optional(),
+  razorpay_payment_id: z.string().trim().min(1).max(120).optional(),
+  razorpay_signature: z.string().trim().min(1).max(256).optional(),
+});
+
+const OrderStageSchema = z.object({
+  trackingStage: z.enum([
+    'Processing',
+    'Dispatched',
+    'Out for Delivery',
+    'Delivered',
+    'Return Requested',
+    'Returned',
+  ]),
+});
+
+const OrderReasonSchema = z.object({
+  reason: z.string().trim().min(2).max(240).optional(),
+});
+
+const SellerInquiryUpdateSchema = z.object({
+  status: z.enum(['Pending Review', 'Accepted', 'Negotiation']),
+});
+
+const AdminSellerUpdateSchema = z
+  .object({
+    status: z.enum(['pending', 'approved', 'suspended']).optional(),
+    commissionRate: z.number().min(0).max(50).optional(),
+  })
+  .refine((d) => d.status !== undefined || d.commissionRate !== undefined, {
+    message: 'Provide status or commissionRate to update.',
+  });
+
+const AdminModerationSchema = z.object({
+  isPublished: z.boolean(),
 });
 
 // ============================================================================
@@ -293,9 +377,10 @@ apiRouter.get('/auth/me', requireAuth, async (req: AuthRequest, res: Response) =
       },
     });
   } catch (err: unknown) {
+    console.error('[auth/me] Failed to load profile:', err);
     return res.status(500).json({
       success: false,
-      error: err instanceof Error ? err.message : 'Failed to load profile.',
+      error: 'Failed to load profile.',
     });
   }
 });
@@ -345,10 +430,10 @@ apiRouter.post(
         message: `Task ${task.id} processed through Four-Agent workflow.`,
       });
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Orchestrator error';
+      console.error('[orchestrator/run] Workflow error:', err);
       return res.status(500).json({
         success: false,
-        error: { code: 'ORCHESTRATOR_ERROR', message: msg },
+        error: { code: 'ORCHESTRATOR_ERROR', message: 'Failed to execute orchestrator workflow.' },
       });
     }
   }
@@ -395,7 +480,7 @@ apiRouter.get('/reviews', async (req: Request, res: Response) => {
   res.json({ success: true, data: reviews, total: reviews.length });
 });
 
-apiRouter.post('/reviews', writeLimiter, async (req: Request, res: Response) => {
+apiRouter.post('/reviews', writeLimiter, optionalAuth, async (req: AuthRequest, res: Response) => {
   const parsed = ReviewCreateSchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({
@@ -403,7 +488,31 @@ apiRouter.post('/reviews', writeLimiter, async (req: Request, res: Response) => 
       error: parsed.error.issues[0]?.message || 'Invalid review payload.',
     });
   }
-  const created = await db.createReview(parsed.data);
+  const product = await db.getProductById(parsed.data.productId);
+  if (!product || product.isPublished === false) {
+    return res.status(404).json({
+      success: false,
+      error: 'Product not found for review.',
+    });
+  }
+  let verifiedPurchase = false;
+  if (req.user?.uid) {
+    try {
+      const userOrders = await getUserOrdersByUid(req.user.uid);
+      const targetTitle = product.title.trim().toLowerCase();
+      verifiedPurchase = userOrders.some(
+        (order) =>
+          order.status !== 'Cancelled' &&
+          order.items.some((item) => item.title.trim().toLowerCase() === targetTitle)
+      );
+    } catch {
+      verifiedPurchase = false;
+    }
+  }
+  const created = await db.createReview({
+    ...parsed.data,
+    verifiedPurchase,
+  });
   return res.status(201).json({ success: true, data: created });
 });
 
@@ -425,55 +534,81 @@ apiRouter.post('/newsletter', writeLimiter, async (req: Request, res: Response) 
 });
 
 // 4c. Razorpay Order Creation, Signature Verification & Webhook
-apiRouter.post('/payments/create-order', writeLimiter, (req: Request, res: Response) => {
-  const amountPaise = Number(req.body?.amountPaise);
-  if (!Number.isFinite(amountPaise) || amountPaise <= 0) {
-    return res.status(400).json({ success: false, error: 'Valid positive amountPaise required.' });
-  }
-  const isLiveKeys = Boolean(process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET);
-  return res.json({
-    success: true,
-    data: {
-      razorpayOrderId: `order_nxr_${Date.now().toString(36)}`,
-      amountPaise: Math.round(amountPaise),
-      currency: 'INR',
-      mode: isLiveKeys ? 'live' : 'sandbox-demo',
-    },
-  });
-});
-
-apiRouter.post('/payments/verify', writeLimiter, (req: Request, res: Response) => {
-  const { razorpay_order_id, razorpay_payment_id, razorpay_signature } = req.body || {};
-  const secret = process.env.RAZORPAY_KEY_SECRET;
-  if (!secret) {
+apiRouter.post(
+  '/payments/create-order',
+  writeLimiter,
+  requireAuth,
+  (req: AuthRequest, res: Response) => {
+    const parsed = PaymentCreateOrderSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({
+        success: false,
+        error: parsed.error.issues[0]?.message || 'Valid positive amountPaise required.',
+      });
+    }
+    const isLiveKeys = Boolean(process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET);
     return res.json({
       success: true,
       data: {
-        verified: true,
-        mode: 'sandbox-demo',
-        paymentId: razorpay_payment_id || `pay_demo_${Date.now().toString(36)}`,
+        razorpayOrderId: `order_nxr_${Date.now().toString(36)}`,
+        amountPaise: parsed.data.amountPaise,
+        currency: 'INR',
+        mode: isLiveKeys ? 'live' : 'sandbox-demo',
       },
     });
   }
-  if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
-    return res.status(400).json({ success: false, error: 'Missing Razorpay verification fields.' });
+);
+
+apiRouter.post(
+  '/payments/verify',
+  writeLimiter,
+  requireAuth,
+  (req: AuthRequest, res: Response) => {
+    const parsed = PaymentVerifySchema.safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({
+        success: false,
+        error: parsed.error.issues[0]?.message || 'Invalid verification payload.',
+      });
+    }
+    const { razorpay_order_id, razorpay_payment_id, razorpay_signature } = parsed.data;
+    const secret = process.env.RAZORPAY_KEY_SECRET;
+    if (!secret) {
+      return res.json({
+        success: true,
+        data: {
+          verified: true,
+          mode: 'sandbox-demo',
+          paymentId: razorpay_payment_id || `pay_demo_${Date.now().toString(36)}`,
+        },
+      });
+    }
+    if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
+      return res.status(400).json({ success: false, error: 'Missing Razorpay verification fields.' });
+    }
+    const expected = crypto
+      .createHmac('sha256', secret)
+      .update(`${razorpay_order_id}|${razorpay_payment_id}`)
+      .digest('hex');
+    const providedBuf = Buffer.from(razorpay_signature, 'utf8');
+    const expectedBuf = Buffer.from(expected, 'utf8');
+    if (
+      providedBuf.length !== expectedBuf.length ||
+      !crypto.timingSafeEqual(providedBuf, expectedBuf)
+    ) {
+      return res.status(400).json({ success: false, error: 'Razorpay signature mismatch.' });
+    }
+    return res.json({
+      success: true,
+      data: { verified: true, mode: 'live', paymentId: razorpay_payment_id },
+    });
   }
-  const expected = crypto
-    .createHmac('sha256', secret)
-    .update(`${razorpay_order_id}|${razorpay_payment_id}`)
-    .digest('hex');
-  if (expected !== razorpay_signature) {
-    return res.status(400).json({ success: false, error: 'Razorpay signature mismatch.' });
-  }
-  return res.json({
-    success: true,
-    data: { verified: true, mode: 'live', paymentId: razorpay_payment_id },
-  });
-});
+);
 
 apiRouter.post('/webhooks/razorpay', (req: Request, res: Response) => {
+  const rawPayload = (req as Request & { rawBody?: Buffer }).rawBody ?? req.body;
   const result = verifyRazorpayWebhookRequest(
-    req.body,
+    rawPayload,
     req.headers['x-razorpay-signature'],
     process.env.RAZORPAY_WEBHOOK_SECRET
   );
@@ -501,10 +636,10 @@ apiRouter.get('/orders', requireAuth, async (req: AuthRequest, res: Response) =>
       total: orders.length,
     });
   } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : 'Failed to fetch orders.';
+    console.error('[orders GET] Failed to fetch orders:', error);
     return res.status(500).json({
       success: false,
-      error: message,
+      error: 'Failed to fetch orders.',
     });
   }
 });
@@ -519,6 +654,15 @@ apiRouter.post('/orders', writeLimiter, requireAuth, async (req: AuthRequest, re
   }
 
   try {
+    const existingRepoOrder = await db.getOrderById(parsed.data.id);
+    const existingSqlOwner = await getOrderOwnerUidByCode(parsed.data.id);
+    if (existingRepoOrder || existingSqlOwner) {
+      return res.status(409).json({
+        success: false,
+        error: `Order ${parsed.data.id} already exists.`,
+      });
+    }
+
     if (parsed.data.deliveryAddress) {
       const pinCheck = validateIndianPinCode(parsed.data.deliveryAddress.pinCode);
       if (!pinCheck.valid) {
@@ -526,31 +670,17 @@ apiRouter.post('/orders', writeLimiter, requireAuth, async (req: AuthRequest, re
       }
     }
 
-    // Recompute authoritative unit prices from live repository catalog (reject price tampering)
-    const verifiedItems: Array<{
-      title: string;
-      image: string;
-      pricePaise: number;
-      quantity: number;
-    }> = [];
-    for (const item of parsed.data.items) {
-      const catalogMatch = await db.findProductByTitle(item.title);
-      if (catalogMatch) {
-        if (catalogMatch.stock < item.quantity) {
-          return res.status(409).json({
-            success: false,
-            error: `Insufficient stock for ${catalogMatch.title} (${catalogMatch.stock} left).`,
-          });
-        }
-        // Allow variant price within catalog band or exact catalog price
-        const authoritativePrice = catalogMatch.variants?.some((v) => v.pricePaise === item.pricePaise)
-          ? item.pricePaise
-          : catalogMatch.pricePaise;
-        verifiedItems.push({ ...item, pricePaise: authoritativePrice });
-      } else {
-        verifiedItems.push(item);
-      }
+    // Recompute authoritative unit prices from live repository catalog (reject unrecognized items & split-SKU stock bypasses)
+    const itemValidation = await validateAndResolveOrderItems(parsed.data.items, (title) =>
+      db.findProductByTitle(title)
+    );
+    if (itemValidation.ok === false) {
+      return res.status(itemValidation.status).json({
+        success: false,
+        error: itemValidation.error,
+      });
     }
+    const verifiedItems = itemValidation.items;
 
     const couponMap = await db.getCouponMap();
     const pricing = calculateAuthoritativeOrderPricing(
@@ -561,6 +691,8 @@ apiRouter.post('/orders', writeLimiter, requireAuth, async (req: AuthRequest, re
 
     const authoritativeOrder = {
       ...parsed.data,
+      status: 'Processing' as const,
+      trackingStage: 'Processing' as const,
       items: verifiedItems,
       totalPaise: pricing.totalPaise,
       discountPaise: pricing.discountPaise,
@@ -610,10 +742,10 @@ apiRouter.post('/orders', writeLimiter, requireAuth, async (req: AuthRequest, re
       },
     });
   } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : 'Failed to save order.';
+    console.error('[orders POST] Failed to save order:', error);
     return res.status(500).json({
       success: false,
-      error: message,
+      error: 'Failed to save order.',
     });
   }
 });
@@ -655,9 +787,15 @@ apiRouter.post('/orders/:id/cancel', writeLimiter, requireAuth, async (req: Auth
     return res.status(ownership.status || 403).json({ success: false, error: ownership.error });
   }
 
-  const reason = typeof req.body?.reason === 'string' && req.body.reason.trim()
-    ? req.body.reason.trim().slice(0, 200)
-    : 'Cancelled by customer before dispatch';
+  const parsedReason = OrderReasonSchema.safeParse(req.body || {});
+  if (!parsedReason.success) {
+    return res.status(400).json({
+      success: false,
+      error: parsedReason.error.issues[0]?.message || 'Invalid cancellation reason.',
+    });
+  }
+
+  const reason = parsedReason.data.reason || 'Cancelled by customer before dispatch';
 
   const result = await db.cancelOrder(orderId, reason);
   if (!result.ok || !result.order) {
@@ -707,9 +845,15 @@ apiRouter.post('/orders/:id/return', writeLimiter, requireAuth, async (req: Auth
     });
   }
 
-  const reason = typeof req.body?.reason === 'string' && req.body.reason.trim()
-    ? req.body.reason.trim().slice(0, 240)
-    : 'Size / specification mismatch';
+  const parsedReason = OrderReasonSchema.safeParse(req.body || {});
+  if (!parsedReason.success) {
+    return res.status(400).json({
+      success: false,
+      error: parsedReason.error.issues[0]?.message || 'Invalid return reason.',
+    });
+  }
+
+  const reason = parsedReason.data.reason || 'Size / specification mismatch';
 
   const pickupDate = new Date(Date.now() + 2 * 86400000).toLocaleDateString('en-GB', {
     day: '2-digit',
@@ -748,10 +892,10 @@ apiRouter.get('/bulk-inquiries', requireAuth, async (req: AuthRequest, res: Resp
       total: inquiries.length,
     });
   } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : 'Failed to fetch bulk inquiries.';
+    console.error('[bulk-inquiries GET] Failed:', error);
     return res.status(500).json({
       success: false,
-      error: message,
+      error: 'Failed to fetch bulk inquiries.',
     });
   }
 });
@@ -766,6 +910,41 @@ apiRouter.post('/bulk-inquiries', writeLimiter, requireAuth, async (req: AuthReq
   }
 
   try {
+    const existingInquiry = await db.getBulkInquiryById(parsed.data.id);
+    if (existingInquiry) {
+      return res.status(409).json({
+        success: false,
+        error: `Bulk inquiry ${parsed.data.id} already exists.`,
+      });
+    }
+
+    const product = await db.getProductById(parsed.data.productId);
+    if (!product || product.isPublished === false) {
+      return res.status(404).json({
+        success: false,
+        error: 'Catalog product not found for wholesale inquiry.',
+      });
+    }
+
+    if (parsed.data.gstin) {
+      const gstCheck = validateGstin(parsed.data.gstin);
+      if (!gstCheck.valid) {
+        return res.status(400).json({ success: false, error: gstCheck.error });
+      }
+    }
+
+    const discountPercent =
+      parsed.data.quantity >= 50 ? 30 : parsed.data.quantity >= 25 ? 22 : 15;
+    const authoritativeInquiry = {
+      ...parsed.data,
+      productTitle: product.title,
+      brand: product.brand,
+      sellerStoreName: product.seller.storeName,
+      standardPricePaise: product.pricePaise,
+      offeredUnitPaise: Math.round(product.pricePaise * (1 - discountPercent / 100)),
+      status: 'Pending Review' as const,
+    };
+
     let sqlUserId = req.sqlUserId;
     if (!sqlUserId) {
       const user = await getOrCreateUser(
@@ -776,23 +955,29 @@ apiRouter.post('/bulk-inquiries', writeLimiter, requireAuth, async (req: AuthReq
       sqlUserId = user.id;
     }
 
-    const saved = await saveUserBulkInquiry(sqlUserId, parsed.data);
-    await db.createBulkInquiry(parsed.data);
+    const saved = await saveUserBulkInquiry(sqlUserId, authoritativeInquiry);
+    await db.createBulkInquiry(authoritativeInquiry);
     return res.status(201).json({
       success: true,
       data: saved,
     });
   } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : 'Failed to save bulk inquiry.';
+    console.error('[bulk-inquiries POST] Failed:', error);
     return res.status(500).json({
       success: false,
-      error: message,
+      error: 'Failed to save bulk inquiry.',
     });
   }
 });
 
 // 6b. Bounded Wallet Deposit & Server-Recomputed Profile Sync
 apiRouter.post('/wallet/deposit', writeLimiter, requireAuth, async (req: AuthRequest, res: Response) => {
+  if (process.env.RAZORPAY_KEY_SECRET) {
+    return res.status(403).json({
+      success: false,
+      error: 'Direct unverified wallet deposits are disabled in live payment mode.',
+    });
+  }
   const parsed = WalletDepositSchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({
@@ -810,11 +995,20 @@ apiRouter.post('/wallet/deposit', writeLimiter, requireAuth, async (req: AuthReq
       tier: getLoyaltyTier(points),
       walletBalancePaise: nextWallet,
     });
+    await db.appendAuditLog({
+      actorEmail: req.user?.email || req.user!.uid,
+      actorRole: req.userRole || 'customer',
+      action: 'WALLET_SANDBOX_DEPOSIT',
+      targetType: 'user',
+      targetId: req.user!.uid,
+      details: `Sandbox wallet top-up +₹${Math.round(parsed.data.amountPaise / 100)}`,
+    });
     return res.json({ success: true, data: updated });
   } catch (error: unknown) {
+    console.error('[wallet/deposit] Failed:', error);
     return res.status(500).json({
       success: false,
-      error: error instanceof Error ? error.message : 'Wallet top-up failed.',
+      error: 'Wallet top-up failed.',
     });
   }
 });
@@ -843,10 +1037,10 @@ apiRouter.post('/account/sync', writeLimiter, requireAuth, async (req: AuthReque
       data: updated,
     });
   } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : 'Failed to sync account state.';
+    console.error('[account/sync] Failed:', error);
     return res.status(500).json({
       success: false,
-      error: message,
+      error: 'Failed to sync account state.',
     });
   }
 });
@@ -869,14 +1063,33 @@ apiRouter.post('/seller/onboard', writeLimiter, requireAuth, async (req: AuthReq
     return res.status(400).json({ success: false, error: gstCheck.error });
   }
 
-  const email = parsed.data.email || req.user!.email || `${req.user!.uid}@seller.nexora.local`;
+  if (
+    !hasTrustedVerifiedEmail({
+      email: req.user?.email,
+      emailVerified: req.user?.email_verified,
+    })
+  ) {
+    return res.status(403).json({
+      success: false,
+      error: 'Verified Google/Firebase email required for seller onboarding.',
+    });
+  }
+
+  const verifiedEmail = req.user!.email!.trim().toLowerCase();
+  if (parsed.data.email && parsed.data.email.trim().toLowerCase() !== verifiedEmail) {
+    return res.status(403).json({
+      success: false,
+      error: 'Onboarding email must match your verified signed-in account.',
+    });
+  }
+
   const seller = await db.onboardSeller({
     ...parsed.data,
-    email,
+    email: verifiedEmail,
   });
 
   await db.appendAuditLog({
-    actorEmail: email,
+    actorEmail: verifiedEmail,
     actorRole: 'seller',
     action: 'SELLER_ONBOARD_APPLICATION',
     targetType: 'seller',
@@ -892,17 +1105,42 @@ apiRouter.get(
   requireAuth,
   requireRole('seller', 'admin'),
   async (req: AuthRequest, res: Response) => {
-    const requestedSellerId =
-      typeof req.query.sellerId === 'string' && req.userRole === 'admin'
-        ? req.query.sellerId
-        : req.sellerId || 's-tech-1';
-    const seller = await db.getSellerById(requestedSellerId);
-    const products = await db.getProducts({ sellerId: requestedSellerId, includeUnpublished: true });
-    const orders = await db.getOrdersForSeller(requestedSellerId);
+    let targetSellerId: string | undefined;
+    if (req.userRole === 'admin') {
+      targetSellerId =
+        typeof req.query.sellerId === 'string' && req.query.sellerId.trim()
+          ? req.query.sellerId.trim()
+          : req.sellerId || (await db.getSellers())[0]?.id;
+    } else {
+      targetSellerId = req.sellerId;
+    }
+
+    if (!targetSellerId) {
+      return res.status(403).json({
+        success: false,
+        error: 'No approved vendor storefront linked to your account.',
+      });
+    }
+
+    const seller = await db.getSellerById(targetSellerId);
+    if (!seller) {
+      return res.status(404).json({
+        success: false,
+        error: 'Seller storefront not found.',
+      });
+    }
+
+    if (req.userRole !== 'admin' && seller.status !== 'approved') {
+      return res.status(403).json({
+        success: false,
+        error: `Seller storefront is currently ${seller.status}. Admin approval is required.`,
+      });
+    }
+
+    const products = await db.getProducts({ sellerId: seller.id, includeUnpublished: true });
+    const orders = await db.getOrdersForSeller(seller.id);
     const inquiries = await db.getBulkInquiries();
-    const sellerInquiries = seller
-      ? inquiries.filter((inq) => inq.sellerStoreName === seller.storeName)
-      : inquiries;
+    const sellerInquiries = inquiries.filter((inq) => inq.sellerStoreName === seller.storeName);
 
     return res.json({
       success: true,
@@ -929,13 +1167,44 @@ apiRouter.post(
         error: parsed.error.issues[0]?.message || 'Invalid product payload.',
       });
     }
+
     const targetSellerId =
-      req.userRole === 'admin' && parsed.data.sellerId
-        ? parsed.data.sellerId
-        : req.sellerId || 's-tech-1';
+      req.userRole === 'admin'
+        ? parsed.data.sellerId || req.sellerId || (await db.getSellers())[0]?.id
+        : req.sellerId;
+
+    if (!targetSellerId) {
+      return res.status(403).json({
+        success: false,
+        error: 'Verified vendor storefront required to publish products.',
+      });
+    }
+
+    const targetSeller = await db.getSellerById(targetSellerId);
+    if (!targetSeller) {
+      return res.status(404).json({
+        success: false,
+        error: 'Target seller storefront not found.',
+      });
+    }
+
+    if (
+      !canSellerManageResource({
+        callerRole: req.userRole,
+        callerSellerId: req.sellerId,
+        callerSellerStatus: targetSeller.status,
+        targetSellerId: targetSeller.id,
+      })
+    ) {
+      return res.status(403).json({
+        success: false,
+        error: 'Only approved store owners or admins may publish SKUs to this storefront.',
+      });
+    }
+
     const created = await db.createSellerProduct({
       ...parsed.data,
-      sellerId: targetSellerId,
+      sellerId: targetSeller.id,
     });
     await db.appendAuditLog({
       actorEmail: req.user?.email || 'seller@nexora.shop',
@@ -966,8 +1235,16 @@ apiRouter.patch(
     if (!existing) {
       return res.status(404).json({ success: false, error: 'Product not found.' });
     }
-    if (req.userRole !== 'admin' && req.sellerId && existing.sellerId !== req.sellerId) {
-      return res.status(403).json({ success: false, error: 'You can only edit your own store SKUs.' });
+    const callerSeller = req.sellerId ? await db.getSellerById(req.sellerId) : null;
+    if (
+      !canSellerManageResource({
+        callerRole: req.userRole,
+        callerSellerId: req.sellerId,
+        callerSellerStatus: callerSeller?.status,
+        targetSellerId: existing.sellerId,
+      })
+    ) {
+      return res.status(403).json({ success: false, error: 'You can only edit your own approved store SKUs.' });
     }
     const updated = await db.updateProduct(req.params.id, parsed.data);
     return res.json({ success: true, data: updated });
@@ -984,7 +1261,15 @@ apiRouter.delete(
     if (!existing) {
       return res.status(404).json({ success: false, error: 'Product not found.' });
     }
-    if (req.userRole !== 'admin' && req.sellerId && existing.sellerId !== req.sellerId) {
+    const callerSeller = req.sellerId ? await db.getSellerById(req.sellerId) : null;
+    if (
+      !canSellerManageResource({
+        callerRole: req.userRole,
+        callerSellerId: req.sellerId,
+        callerSellerStatus: callerSeller?.status,
+        targetSellerId: existing.sellerId,
+      })
+    ) {
       return res.status(403).json({ success: false, error: 'Forbidden for this seller SKU.' });
     }
     await db.deleteProduct(req.params.id);
@@ -998,12 +1283,23 @@ apiRouter.patch(
   requireAuth,
   requireRole('seller', 'admin'),
   async (req: AuthRequest, res: Response) => {
-    const nextStage = req.body?.trackingStage;
-    if (!nextStage) {
-      return res.status(400).json({ success: false, error: 'trackingStage is required.' });
+    const parsedStage = OrderStageSchema.safeParse(req.body);
+    if (!parsedStage.success) {
+      return res.status(400).json({
+        success: false,
+        error: parsedStage.error.issues[0]?.message || 'Valid trackingStage is required.',
+      });
     }
+    const nextStage = parsedStage.data.trackingStage;
     if (req.userRole !== 'admin') {
-      const sellerOrders = await db.getOrdersForSeller(req.sellerId || '');
+      const callerSeller = req.sellerId ? await db.getSellerById(req.sellerId) : null;
+      if (!callerSeller || callerSeller.status !== 'approved') {
+        return res.status(403).json({
+          success: false,
+          error: 'Approved vendor storefront required to update order dispatch.',
+        });
+      }
+      const sellerOrders = await db.getOrdersForSeller(callerSeller.id);
       if (!sellerOrders.some((o) => o.id === req.params.id)) {
         return res.status(403).json({
           success: false,
@@ -1029,20 +1325,24 @@ apiRouter.patch(
   requireAuth,
   requireRole('seller', 'admin'),
   async (req: AuthRequest, res: Response) => {
-    const status = req.body?.status;
-    if (!['Pending Review', 'Accepted', 'Negotiation'].includes(status)) {
-      return res.status(400).json({ success: false, error: 'Invalid inquiry status.' });
+    const parsedInquiry = SellerInquiryUpdateSchema.safeParse(req.body);
+    if (!parsedInquiry.success) {
+      return res.status(400).json({
+        success: false,
+        error: parsedInquiry.error.issues[0]?.message || 'Invalid inquiry status.',
+      });
     }
+    const { status } = parsedInquiry.data;
     const existing = await db.getBulkInquiryById(req.params.id);
     if (!existing) {
       return res.status(404).json({ success: false, error: 'Inquiry not found.' });
     }
     if (req.userRole !== 'admin') {
-      const seller = await db.getSellerById(req.sellerId || '');
-      if (!seller || existing.sellerStoreName !== seller.storeName) {
+      const seller = req.sellerId ? await db.getSellerById(req.sellerId) : null;
+      if (!seller || seller.status !== 'approved' || existing.sellerStoreName !== seller.storeName) {
         return res.status(403).json({
           success: false,
-          error: 'You can only respond to inquiries addressed to your store.',
+          error: 'You can only respond to inquiries addressed to your approved store.',
         });
       }
     }
@@ -1079,10 +1379,17 @@ apiRouter.patch(
   requireAuth,
   requireRole('admin'),
   async (req: AuthRequest, res: Response) => {
-    const { status, commissionRate } = req.body || {};
+    const parsedSeller = AdminSellerUpdateSchema.safeParse(req.body);
+    if (!parsedSeller.success) {
+      return res.status(400).json({
+        success: false,
+        error: parsedSeller.error.issues[0]?.message || 'Invalid seller governance payload.',
+      });
+    }
+    const { status, commissionRate } = parsedSeller.data;
     const updated = await db.updateSellerGovernance(req.params.id, {
       ...(status ? { status, isVerified: status === 'approved' } : {}),
-      ...(commissionRate !== undefined ? { commissionRate: Number(commissionRate) } : {}),
+      ...(commissionRate !== undefined ? { commissionRate } : {}),
     });
     if (!updated) {
       return res.status(404).json({ success: false, error: 'Seller not found.' });
@@ -1105,7 +1412,14 @@ apiRouter.patch(
   requireAuth,
   requireRole('admin'),
   async (req: AuthRequest, res: Response) => {
-    const isPublished = Boolean(req.body?.isPublished);
+    const parsedMod = AdminModerationSchema.safeParse(req.body);
+    if (!parsedMod.success) {
+      return res.status(400).json({
+        success: false,
+        error: parsedMod.error.issues[0]?.message || 'Boolean isPublished field is required.',
+      });
+    }
+    const { isPublished } = parsedMod.data;
     const updated = await db.updateProduct(req.params.id, { isPublished });
     if (!updated) {
       return res.status(404).json({ success: false, error: 'Product not found.' });
@@ -1180,7 +1494,14 @@ apiRouter.patch(
   requireAuth,
   requireRole('admin'),
   async (req: AuthRequest, res: Response) => {
-    const nextStage = req.body?.trackingStage;
+    const parsedStage = OrderStageSchema.safeParse(req.body);
+    if (!parsedStage.success) {
+      return res.status(400).json({
+        success: false,
+        error: parsedStage.error.issues[0]?.message || 'Valid trackingStage is required.',
+      });
+    }
+    const nextStage = parsedStage.data.trackingStage;
     const result = await db.updateOrderStage(req.params.id, nextStage);
     if (!result.ok || !result.order) {
       return res.status(400).json({ success: false, error: result.error });
@@ -1223,9 +1544,11 @@ apiRouter.get('/products', async (req: Request, res: Response) => {
 });
 
 // 8. Product by ID API
-apiRouter.get('/products/:id', async (req: Request, res: Response) => {
+apiRouter.get('/products/:id', optionalAuth, async (req: AuthRequest, res: Response) => {
   const product = await db.getProductById(req.params.id);
-  if (!product) {
+  const canViewUnpublished =
+    req.userRole === 'admin' || (req.sellerId && product && req.sellerId === product.sellerId);
+  if (!product || (product.isPublished === false && !canViewUnpublished)) {
     return res.status(404).json({
       success: false,
       error: { code: 'NOT_FOUND', message: 'Product not found.' },
@@ -1322,12 +1645,19 @@ app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
 // ============================================================================
 
 async function startServer() {
+  const httpServer = http.createServer(app);
+  let viteServer: Awaited<ReturnType<typeof createViteServer>> | null = null;
+
   if (!isProduction) {
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
-      appType: 'spa',
-    });
-    app.use(vite.middlewares);
+    viteServer = await createViteServer(
+      buildViteServerOptions({
+        httpServer,
+        port: PORT,
+        disableHmr: process.env.DISABLE_HMR === 'true',
+        env: process.env,
+      })
+    );
+    app.use(viteServer.middlewares);
   } else {
     const distPath = path.resolve(__dirname, 'dist');
     app.use(express.static(distPath));
@@ -1336,9 +1666,35 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`[NEXORA V3] Server running at http://localhost:${PORT}`);
-    console.log(`[NEXORA V3] Mode: ${isProduction ? 'Production' : 'Development (Vite Middleware)'}`);
+  let shuttingDown = false;
+  const shutdown = async (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`[NEXORA V3] Received ${signal}, shutting down cleanly...`);
+    try {
+      await viteServer?.close();
+    } catch (err) {
+      console.error('[NEXORA V3] Error closing Vite middleware server:', err);
+    }
+    httpServer.close(() => {
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(0), 3000).unref();
+  };
+
+  process.once('SIGTERM', () => void shutdown('SIGTERM'));
+  process.once('SIGINT', () => void shutdown('SIGINT'));
+
+  httpServer.on('error', (err: NodeJS.ErrnoException) => {
+    console.error(`[NEXORA V3] Failed to bind ${HOST}:${PORT}:`, err.message);
+    process.exit(1);
+  });
+
+  httpServer.listen(PORT, HOST, () => {
+    console.log(`[NEXORA V3] Server running at http://${HOST}:${PORT}`);
+    console.log(
+      `[NEXORA V3] Mode: ${isProduction ? 'Production' : `Development (Vite Middleware, HMR=${process.env.DISABLE_HMR === 'true' ? 'disabled' : 'enabled'})`}`
+    );
     console.log(`[NEXORA V3] API v1 available at http://localhost:${PORT}/api/v1/health`);
   });
 }

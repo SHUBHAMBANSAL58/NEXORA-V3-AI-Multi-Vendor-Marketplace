@@ -1,6 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import {
-  SlidersHorizontal,
   ChevronDown,
   Search,
   RotateCcw,
@@ -8,7 +7,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Filter,
-  Check,
   Heart,
 } from 'lucide-react';
 import { CatalogProduct, CatalogProductWithMeta, CategoryItem } from '../types/index.js';

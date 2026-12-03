@@ -3,13 +3,9 @@ import {
   X,
   Truck,
   CheckCircle2,
-  Clock,
-  Package,
   MapPin,
-  ArrowRight,
   ShieldCheck,
   RefreshCw,
-  ExternalLink,
 } from 'lucide-react';
 import { UserOrder, UserProfile, OrderStage } from '../types/index.js';
 import { formatCurrencyINR } from '../utils/formatters.js';

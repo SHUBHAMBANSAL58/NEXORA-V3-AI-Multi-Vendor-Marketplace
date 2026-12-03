@@ -1,5 +1,5 @@
 import React from 'react';
-import { X, Heart, ShoppingBag, Trash2, ArrowRight, Sparkles, ExternalLink } from 'lucide-react';
+import { X, Heart, ShoppingBag, Trash2, ArrowRight, ExternalLink } from 'lucide-react';
 import { CatalogProduct } from '../types/index.js';
 import { PRODUCTS_CATALOG } from '../data/productsCatalog.js';
 import { formatCurrencyINR } from '../utils/formatters.js';

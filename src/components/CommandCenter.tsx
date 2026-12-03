@@ -86,8 +86,14 @@ export const CommandCenter: React.FC<CommandCenterProps> = ({ onBackToStore, cur
         await fetchState();
         setSelectedTask(json.data);
       } else {
+        const apiErrorMessage =
+          typeof json?.error === 'string'
+            ? json.error
+            : typeof json?.error?.message === 'string'
+            ? json.error.message
+            : null;
         setDispatchError(
-          json?.error ||
+          apiErrorMessage ||
             (res.status === 401 || res.status === 403
               ? 'Admin Firebase sign-in required to dispatch live backend orchestrator tasks.'
               : 'Failed to dispatch orchestrator task.')

@@ -1,5 +1,5 @@
 import React from 'react';
-import { ShieldCheck, Sparkles, Heart } from 'lucide-react';
+import { ShieldCheck } from 'lucide-react';
 import { NewsletterSubscribe } from './NewsletterSubscribe.js';
 
 interface FooterProps {

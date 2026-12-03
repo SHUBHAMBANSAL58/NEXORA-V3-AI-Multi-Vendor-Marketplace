@@ -13,6 +13,9 @@ test('isSafeImageUrl validates supported image paths and protocols', () => {
   assert.equal(isSafeImageUrl(null), false);
   assert.equal(isSafeImageUrl(undefined), false);
   assert.equal(isSafeImageUrl('javascript:alert(1)'), false);
+  assert.equal(isSafeImageUrl('data:image/svg+xml;base64,PHN2Zz4='), false);
+  assert.equal(isSafeImageUrl('//evil.example/payload.png'), false);
+  assert.equal(isSafeImageUrl('/assets/products/test\n.jpg'), false);
 });
 
 test('buildProductImageCandidates deduplicates and preserves primary-first order', () => {

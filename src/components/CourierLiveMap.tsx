@@ -13,6 +13,7 @@ import {
   Radio,
 } from 'lucide-react';
 import { UserAddress, UserOrder } from '../types/index.js';
+import { escapeHtml } from '../utils/formatters.js';
 import {
   buildCourierRouteTelemetry,
   getBlueDartTrackableOrders,
@@ -29,10 +30,11 @@ interface CourierLiveMapProps {
 }
 
 function createHubDivIcon(label: string, variant: 'origin' | 'hub' | 'destination'): L.DivIcon {
+  const safeLabel = escapeHtml(label);
   if (variant === 'hub') {
     return L.divIcon({
       className: 'nexora-leaflet-hub-dot',
-      html: `<div title="${label}" style="width:12px;height:12px;border-radius:9999px;background:#0f172a;border:2px solid #38bdf8;box-shadow:0 2px 6px rgba(0,0,0,0.45);transform:translate(-50%,-50%);cursor:pointer;"></div>`,
+      html: `<div title="${safeLabel}" style="width:12px;height:12px;border-radius:9999px;background:#0f172a;border:2px solid #38bdf8;box-shadow:0 2px 6px rgba(0,0,0,0.45);transform:translate(-50%,-50%);cursor:pointer;"></div>`,
       iconSize: [12, 12],
       iconAnchor: [0, 0],
     });
@@ -41,7 +43,9 @@ function createHubDivIcon(label: string, variant: 'origin' | 'hub' | 'destinatio
   const bg = variant === 'origin' ? '#0f172a' : '#10b981';
   const border = variant === 'origin' ? '#06b6d4' : '#34d399';
   const glyph = variant === 'origin' ? 'HUB' : 'DEST';
-  const shortLabel = label.replace(/^Customer Doorstep ·\s*/i, '').replace(/^NEXORA\s+/i, '');
+  const shortLabel = escapeHtml(
+    label.replace(/^Customer Doorstep ·\s*/i, '').replace(/^NEXORA\s+/i, '')
+  );
 
   return L.divIcon({
     className: 'nexora-leaflet-hub-icon',
@@ -55,12 +59,13 @@ function createHubDivIcon(label: string, variant: 'origin' | 'hub' | 'destinatio
 }
 
 function createCourierDivIcon(courierLabel: string): L.DivIcon {
+  const safeCourierLabel = escapeHtml(courierLabel);
   return L.divIcon({
     className: 'nexora-leaflet-courier-icon',
     html: `<div style="display:flex;flex-direction:column;align-items:center;transform:translate(-50%,-50%);pointer-events:auto;">
       <div style="position:relative;display:flex;align-items:center;gap:4px;background:linear-gradient(135deg,#06b6d4,#2563eb);color:#fff;border:2px solid #fff;border-radius:9999px;padding:4px 9px;font:700 10px/1.1 system-ui,sans-serif;box-shadow:0 0 0 6px rgba(6,182,212,0.25),0 6px 14px rgba(2,132,199,0.45);white-space:nowrap;">
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2"/><path d="M15 18H9"/><path d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14"/><circle cx="17" cy="18" r="2"/><circle cx="7" cy="18" r="2"/></svg>
-        <span>${courierLabel}</span>
+        <span>${safeCourierLabel}</span>
       </div>
     </div>`,
     iconSize: [140, 32],
@@ -266,7 +271,7 @@ export const CourierLiveMap: React.FC<CourierLiveMapProps> = ({
       const marker = L.marker([wp.lat, wp.lng], {
         icon: createHubDivIcon(wp.label, wp.role),
       }).bindPopup(
-        `<strong>${wp.label}</strong><br/><span style="font-size:11px">Order ${telemetry.orderId}</span>`
+        `<strong>${escapeHtml(wp.label)}</strong><br/><span style="font-size:11px">Order ${escapeHtml(telemetry.orderId)}</span>`
       );
       marker.addTo(staticGroup);
 
@@ -296,7 +301,7 @@ export const CourierLiveMap: React.FC<CourierLiveMapProps> = ({
       }
     )
       .bindPopup(
-        `<div style="font-size:12px;"><strong>${courierLabel}</strong><br/>AWB: ${telemetry.trackingNumber}<br/>Stage: ${telemetry.stage} · ${telemetry.speedKmh} km/h</div>`
+        `<div style="font-size:12px;"><strong>${escapeHtml(courierLabel)}</strong><br/>AWB: ${escapeHtml(telemetry.trackingNumber)}<br/>Stage: ${escapeHtml(telemetry.stage)} · ${escapeHtml(telemetry.speedKmh)} km/h</div>`
       )
       .addTo(map);
     courierMarkerRef.current = courierMarker;
@@ -349,7 +354,7 @@ export const CourierLiveMap: React.FC<CourierLiveMapProps> = ({
       telemetry.currentPosition.lng,
     ]);
     courierMarkerRef.current?.setPopupContent(
-      `<div style="font-size:12px;"><strong>${telemetry.courierDisplayName}</strong><br/>AWB: ${telemetry.trackingNumber}<br/>Stage: ${telemetry.stage} · ${telemetry.speedKmh} km/h · ETA ${telemetry.etaLabel}</div>`
+      `<div style="font-size:12px;"><strong>${escapeHtml(telemetry.courierDisplayName)}</strong><br/>AWB: ${escapeHtml(telemetry.trackingNumber)}<br/>Stage: ${escapeHtml(telemetry.stage)} · ${escapeHtml(telemetry.speedKmh)} km/h · ETA ${escapeHtml(telemetry.etaLabel)}</div>`
     );
   }, [telemetry]);
 

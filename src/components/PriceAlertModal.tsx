@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { X, Bell, Check, TrendingDown, Sparkles } from 'lucide-react';
+import { X, Bell, Check, TrendingDown } from 'lucide-react';
 import { CatalogProduct, PriceAlert } from '../types/index.js';
 import { formatCurrencyINR } from '../utils/formatters.js';
 import { SafeImage } from './SafeImage.js';

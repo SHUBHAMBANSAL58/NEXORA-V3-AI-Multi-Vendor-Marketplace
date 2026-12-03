@@ -6,10 +6,8 @@ import {
   Truck,
   MapPin,
   CheckCircle2,
-  Sparkles,
   ChevronRight,
   ShieldCheck,
-  RotateCcw,
 } from 'lucide-react';
 import { OrderStage, UserOrder } from '../types/index.js';
 
@@ -244,7 +242,7 @@ export const OrderMilestoneGauge: React.FC<OrderMilestoneGaugeProps> = ({
         </div>
 
         <div className="flex items-center gap-1.5">
-          <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-cyan-500/15 text-cyan-600 dark:text-cyan-400 border border-cyan-500/30">
+          <span className="px-2 py-0.5 rounded-md text-[10px] font-mono font-bold bg-cyan-500/15 text-cyan-700 dark:text-cyan-400 border border-cyan-500/30">
             {activePercentage}% Completed
           </span>
           {onAdvanceStage && !isCancelled && stageIndex < MILESTONE_STAGES.length - 1 && (

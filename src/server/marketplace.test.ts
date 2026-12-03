@@ -3,12 +3,21 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { DatabaseEngine } from './db.js';
 import { buildOfflineCatalogReply } from './novaService.js';
-import { verifyRazorpayWebhookRequest, canUserAccessOrder } from './security.js';
+import {
+  verifyRazorpayWebhookRequest,
+  canUserAccessOrder,
+  canSellerManageResource,
+  hasTrustedVerifiedEmail,
+  validateAndResolveOrderItems,
+} from './security.js';
 import {
   VALID_PROMO_CODES,
   validatePromoCode,
   calculateCategoryProductCounts,
+  serializeJsonLdSafe,
+  applyOrderWalletAndPoints,
 } from '../utils/commerceFeatures.js';
+import { escapeHtml } from '../utils/formatters.js';
 
 test('DatabaseEngine supports seller onboarding, product CRUD, moderation, and category recount', async () => {
   const engine = new DatabaseEngine(false);
@@ -254,3 +263,194 @@ test('validatePromoCode rejects inactive coupons and calculateCategoryProductCou
   assert.equal(counts.smartphones, 1);
   assert.equal(counts.keyboards, undefined);
 });
+
+test('verifyRazorpayWebhookRequest verifies raw Buffer bytes strictly', () => {
+  const secret = 'razorpay_webhook_secret_42';
+  const rawPayload = Buffer.from('{\n  "event": "order.paid",\n  "amount": 99900\n}', 'utf8');
+  const sig = crypto.createHmac('sha256', secret).update(rawPayload).digest('hex');
+
+  const okRes = verifyRazorpayWebhookRequest(rawPayload, sig, secret);
+  assert.equal(okRes.ok, true);
+  assert.equal(okRes.status, 200);
+
+  // Compact JSON string has identical object values but different bytes -> must fail
+  const alteredRes = verifyRazorpayWebhookRequest('{"event":"order.paid","amount":99900}', sig, secret);
+  assert.equal(alteredRes.ok, false);
+  assert.equal(alteredRes.status, 401);
+});
+
+test('validateAndResolveOrderItems rejects fabricated SKUs, aggregates split-line stock, and overrides tampered prices', async () => {
+  const catalog = new Map([
+    [
+      'studio headphones',
+      {
+        id: 'sku-1',
+        title: 'Studio Headphones',
+        image: '/assets/products/headphones.jpg',
+        pricePaise: 1499900,
+        stock: 3,
+        isPublished: true,
+      },
+    ],
+  ]);
+  const finder = (title: string) => catalog.get(title.trim().toLowerCase());
+
+  // 1. Unknown/fabricated SKU must be rejected with 400
+  const unknownRes = await validateAndResolveOrderItems(
+    [{ title: 'Fake Unlisted Item', image: 'x.jpg', pricePaise: 100, quantity: 1 }],
+    finder
+  );
+  assert.equal(unknownRes.ok, false);
+  if (unknownRes.ok === false) {
+    assert.equal(unknownRes.status, 400);
+  }
+
+  // 2. Split duplicate rows exceeding stock (2 + 2 > 3) must be rejected with 409
+  const splitStockRes = await validateAndResolveOrderItems(
+    [
+      { title: 'Studio Headphones', image: 'x.jpg', pricePaise: 1499900, quantity: 2 },
+      { title: 'studio headphones', image: 'x.jpg', pricePaise: 1499900, quantity: 2 },
+    ],
+    finder
+  );
+  assert.equal(splitStockRes.ok, false);
+  if (splitStockRes.ok === false) {
+    assert.equal(splitStockRes.status, 409);
+  }
+
+  // 3. Tampered price is overridden with authoritative catalog price
+  const tamperedRes = await validateAndResolveOrderItems(
+    [{ title: 'Studio Headphones', image: 'x.jpg', pricePaise: 100, quantity: 2 }],
+    finder
+  );
+  assert.equal(tamperedRes.ok, true);
+  if (tamperedRes.ok === true) {
+    assert.equal(tamperedRes.items[0].pricePaise, 1499900);
+    assert.equal(tamperedRes.items[0].title, 'Studio Headphones');
+  }
+});
+
+test('serializeJsonLdSafe neutralizes closing script breakout tags while preserving valid JSON', () => {
+  const hostile = {
+    question: '</script><script>alert("xss")</script> & more',
+    answer: 'Tested safely',
+  };
+  const serialized = serializeJsonLdSafe(hostile);
+  assert.equal(serialized.includes('</script>'), false);
+  assert.equal(serialized.includes('<script>'), false);
+  assert.deepEqual(JSON.parse(serialized), hostile);
+});
+
+test('applyOrderWalletAndPoints clamps point redemption and wallet deductions safely', () => {
+  const result = applyOrderWalletAndPoints({
+    currentWalletPaise: 50000,
+    currentPoints: 5000,
+    orderTotalPaise: 20000, // max 2000 points redeemable (₹200)
+    walletDeductionPaise: 999999,
+    pointsRedeemed: 5000,
+  });
+
+  assert.equal(result.nextWalletPaise, 30000);
+  assert.equal(result.redeemedPoints, 2000);
+  assert.equal(result.earnedPoints, 2);
+  assert.equal(result.nextPoints, 3002);
+
+  const depleted = applyOrderWalletAndPoints({
+    currentWalletPaise: 50000,
+    currentPoints: 100,
+    orderTotalPaise: 60000,
+    walletDeductionPaise: 999999,
+    pointsRedeemed: 50,
+  });
+  assert.equal(depleted.nextWalletPaise, 0);
+  assert.equal(depleted.redeemedPoints, 50);
+});
+
+test('canSellerManageResource denies cross-store, missing sellerId, and unapproved stores while allowing approved owners and admins', () => {
+  assert.equal(
+    canSellerManageResource({
+      callerRole: 'admin',
+      callerSellerId: undefined,
+      callerSellerStatus: undefined,
+      targetSellerId: 's-tech-1',
+    }),
+    true
+  );
+
+  assert.equal(
+    canSellerManageResource({
+      callerRole: 'seller',
+      callerSellerId: undefined,
+      callerSellerStatus: 'approved',
+      targetSellerId: 's-tech-1',
+    }),
+    false
+  );
+
+  assert.equal(
+    canSellerManageResource({
+      callerRole: 'seller',
+      callerSellerId: 's-tech-1',
+      callerSellerStatus: 'pending',
+      targetSellerId: 's-tech-1',
+    }),
+    false
+  );
+
+  assert.equal(
+    canSellerManageResource({
+      callerRole: 'seller',
+      callerSellerId: 's-tech-1',
+      callerSellerStatus: 'approved',
+      targetSellerId: 's-other-2',
+    }),
+    false
+  );
+
+  assert.equal(
+    canSellerManageResource({
+      callerRole: 'seller',
+      callerSellerId: 's-tech-1',
+      callerSellerStatus: 'approved',
+      targetSellerId: 's-tech-1',
+    }),
+    true
+  );
+});
+
+test('hasTrustedVerifiedEmail rejects unverified or empty email claims', () => {
+  assert.equal(hasTrustedVerifiedEmail({ email: 'bansalshubham662@gmail.com', emailVerified: false }), false);
+  assert.equal(hasTrustedVerifiedEmail({ email: 'bansalshubham662@gmail.com', emailVerified: undefined }), false);
+  assert.equal(hasTrustedVerifiedEmail({ email: '', emailVerified: true }), false);
+  assert.equal(hasTrustedVerifiedEmail({ email: 'bansalshubham662@gmail.com', emailVerified: true }), true);
+});
+
+test('DatabaseEngine.createSellerProduct fails closed when sellerId does not exist', async () => {
+  const engine = new DatabaseEngine(false);
+  await assert.rejects(
+    () =>
+      engine.createSellerProduct({
+        sellerId: 'nonexistent-seller',
+        title: 'Unauthorized SKU',
+        brand: 'Rogue',
+        categorySlug: 'audio',
+        pricePaise: 50000,
+        stock: 5,
+        description: 'Should not silently attach to another vendor store.',
+        image: '/assets/products/earphones.jpg',
+      }),
+    /Unknown or unauthorized seller storefront/
+  );
+});
+
+test('escapeHtml neutralizes HTML and attribute payloads in map popups', () => {
+  const dirty = `<img src=x onerror="alert('xss')"> & \`test\``;
+  const escaped = escapeHtml(dirty);
+  assert.equal(escaped.includes('<'), false);
+  assert.equal(escaped.includes('>'), false);
+  assert.equal(escaped.includes('"'), false);
+  assert.equal(escaped.includes("'"), false);
+  assert.equal(escaped.includes('`'), false);
+  assert.ok(escaped.includes('&lt;img'));
+});
+

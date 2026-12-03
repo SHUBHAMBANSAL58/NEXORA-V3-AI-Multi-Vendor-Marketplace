@@ -974,9 +974,9 @@ export default function App() {
 
     if (firebaseUser) {
       refreshToken()
-        .then((token) => {
+        .then(async (token) => {
           if (!token) return;
-          return fetch('/api/v1/bulk-inquiries', {
+          const resp = await fetch('/api/v1/bulk-inquiries', {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
@@ -984,8 +984,12 @@ export default function App() {
             },
             body: JSON.stringify(inquiry),
           });
+          if (!resp.ok) {
+            const payload = await resp.json().catch(() => null);
+            showToast(payload?.error || 'Could not sync bulk inquiry to server.');
+          }
         })
-        .catch(() => {});
+        .catch(() => showToast('Network warning: bulk inquiry saved locally only.'));
     }
 
     showToast(`Bulk inquiry ${inquiry.id} sent to ${inquiry.sellerStoreName}!`);
@@ -1110,9 +1114,12 @@ export default function App() {
                 walletBalancePaise: payload.account.walletBalancePaise ?? prev.walletBalancePaise,
               }));
             }
+          } else {
+            const payload = await resp.json().catch(() => null);
+            showToast(payload?.error || 'Order saved locally, but server verification flagged an issue.');
           }
         })
-        .catch(() => {});
+        .catch(() => showToast('Network warning: order saved locally without server sync.'));
     }
 
     setCartItems([]);
@@ -1165,15 +1172,19 @@ export default function App() {
 
     if (firebaseUser) {
       getAuthHeaders()
-        .then((headers) => {
+        .then(async (headers) => {
           if (!headers.Authorization) return;
-          return fetch(`/api/v1/orders/${encodeURIComponent(orderId)}/cancel`, {
+          const resp = await fetch(`/api/v1/orders/${encodeURIComponent(orderId)}/cancel`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', ...headers },
             body: JSON.stringify({ reason }),
           });
+          if (!resp.ok) {
+            const payload = await resp.json().catch(() => null);
+            showToast(payload?.error || `Could not sync cancellation for ${orderId}.`);
+          }
         })
-        .catch(() => {});
+        .catch(() => showToast('Network warning: order cancelled locally only.'));
     }
 
     showToast(`Order ${orderId} cancelled and inventory restored.`);

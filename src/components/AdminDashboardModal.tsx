@@ -26,6 +26,7 @@ import {
   UserProfile,
 } from '../types/index.js';
 import { formatCurrencyINR } from '../utils/formatters.js';
+import { SafeImage } from './SafeImage.js';
 
 interface AdminDashboardModalProps {
   isOpen: boolean;
@@ -140,20 +141,24 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
     try {
       const headers = getAuthHeaders ? await getAuthHeaders() : {};
       if (headers.Authorization) {
-        await fetch('/api/v1/admin/coupons', {
+        const resp = await fetch('/api/v1/admin/coupons', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', ...headers },
           body: JSON.stringify(coupon),
         });
+        const payload = await resp.json().catch(() => null);
+        if (!resp.ok) {
+          onNotifyToast(payload?.error || 'Admin permission required to publish coupons.');
+          return;
+        }
       }
+      onUpsertCoupon(coupon);
+      setCouponCode('');
+      setCouponDesc('');
+      onNotifyToast(`Promo coupon ${coupon.code} is now live in Shopping Bag checkout.`);
     } catch {
-      // Fall back cleanly to synchronized storefront state
+      onNotifyToast('Network error while publishing promo coupon.');
     }
-
-    onUpsertCoupon(coupon);
-    setCouponCode('');
-    setCouponDesc('');
-    onNotifyToast(`Promo coupon ${coupon.code} is now live in Shopping Bag checkout.`);
   };
 
   const handleCreateCategorySubmit = async (e: React.FormEvent) => {
@@ -180,20 +185,24 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
     try {
       const headers = getAuthHeaders ? await getAuthHeaders() : {};
       if (headers.Authorization) {
-        await fetch('/api/v1/admin/categories', {
+        const resp = await fetch('/api/v1/admin/categories', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', ...headers },
           body: JSON.stringify(category),
         });
+        const payload = await resp.json().catch(() => null);
+        if (!resp.ok) {
+          onNotifyToast(payload?.error || 'Admin permission required to create categories.');
+          return;
+        }
       }
+      onCreateCategory(category);
+      setCatName('');
+      setCatSlug('');
+      onNotifyToast(`Category "${category.name}" added to marketplace.`);
     } catch {
-      // Local synced update
+      onNotifyToast('Network error while creating category.');
     }
-
-    onCreateCategory(category);
-    setCatName('');
-    setCatSlug('');
-    onNotifyToast(`Category "${category.name}" added to marketplace.`);
   };
 
   const syncSellerGovernance = async (
@@ -201,71 +210,91 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
     updates: Partial<Pick<SellerProfile, 'status' | 'commissionRate' | 'isVerified'>>,
     toastMsg: string
   ) => {
-    onUpdateSellerGovernance(sellerId, updates);
-    onNotifyToast(toastMsg);
-    if (!getAuthHeaders) return;
     try {
-      const headers = await getAuthHeaders();
-      if (!headers.Authorization) return;
-      await fetch(`/api/v1/admin/sellers/${encodeURIComponent(sellerId)}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json', ...headers },
-        body: JSON.stringify(updates),
-      });
+      const headers = getAuthHeaders ? await getAuthHeaders() : {};
+      if (headers.Authorization) {
+        const resp = await fetch(`/api/v1/admin/sellers/${encodeURIComponent(sellerId)}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json', ...headers },
+          body: JSON.stringify(updates),
+        });
+        const payload = await resp.json().catch(() => null);
+        if (!resp.ok) {
+          onNotifyToast(payload?.error || 'Admin permission required to update seller status.');
+          return;
+        }
+      }
+      onUpdateSellerGovernance(sellerId, updates);
+      onNotifyToast(toastMsg);
     } catch {
-      // keep responsive UI state
+      onNotifyToast('Network error while updating seller governance.');
     }
   };
 
   const syncProductModeration = async (productId: string, title: string, isPublished: boolean) => {
-    onToggleProductVisibility(productId, isPublished);
-    onNotifyToast(`${title} visibility set to ${isPublished ? 'Published' : 'Hidden'}.`);
-    if (!getAuthHeaders) return;
     try {
-      const headers = await getAuthHeaders();
-      if (!headers.Authorization) return;
-      await fetch(`/api/v1/admin/products/${encodeURIComponent(productId)}/moderation`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json', ...headers },
-        body: JSON.stringify({ isPublished }),
-      });
+      const headers = getAuthHeaders ? await getAuthHeaders() : {};
+      if (headers.Authorization) {
+        const resp = await fetch(`/api/v1/admin/products/${encodeURIComponent(productId)}/moderation`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json', ...headers },
+          body: JSON.stringify({ isPublished }),
+        });
+        const payload = await resp.json().catch(() => null);
+        if (!resp.ok) {
+          onNotifyToast(payload?.error || 'Admin permission required for catalog moderation.');
+          return;
+        }
+      }
+      onToggleProductVisibility(productId, isPublished);
+      onNotifyToast(`${title} visibility set to ${isPublished ? 'Published' : 'Hidden'}.`);
     } catch {
-      // keep responsive UI state
+      onNotifyToast('Network error during product moderation.');
     }
   };
 
   const syncAdminOrderStage = async (orderId: string, nextStage: OrderStage) => {
-    onUpdateOrderStage(orderId, nextStage);
-    onNotifyToast(`Admin updated ${orderId} -> ${nextStage}`);
-    if (!getAuthHeaders) return;
     try {
-      const headers = await getAuthHeaders();
-      if (!headers.Authorization) return;
-      await fetch(`/api/v1/admin/orders/${encodeURIComponent(orderId)}/status`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json', ...headers },
-        body: JSON.stringify({ trackingStage: nextStage }),
-      });
+      const headers = getAuthHeaders ? await getAuthHeaders() : {};
+      if (headers.Authorization) {
+        const resp = await fetch(`/api/v1/admin/orders/${encodeURIComponent(orderId)}/status`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json', ...headers },
+          body: JSON.stringify({ trackingStage: nextStage }),
+        });
+        const payload = await resp.json().catch(() => null);
+        if (!resp.ok) {
+          onNotifyToast(payload?.error || `Admin permission required to update order ${orderId}.`);
+          return;
+        }
+      }
+      onUpdateOrderStage(orderId, nextStage);
+      onNotifyToast(`Admin updated ${orderId} -> ${nextStage}`);
     } catch {
-      // keep responsive UI state
+      onNotifyToast(`Network error updating order ${orderId}.`);
     }
   };
 
   const syncCouponToggle = async (coupon: PromoDiscount) => {
     const nextCoupon: PromoDiscount = { ...coupon, isActive: coupon.isActive === false };
-    onUpsertCoupon(nextCoupon);
-    onNotifyToast(`${nextCoupon.code} marked ${nextCoupon.isActive ? 'ACTIVE' : 'INACTIVE'}.`);
-    if (!getAuthHeaders) return;
     try {
-      const headers = await getAuthHeaders();
-      if (!headers.Authorization) return;
-      await fetch('/api/v1/admin/coupons', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...headers },
-        body: JSON.stringify(nextCoupon),
-      });
+      const headers = getAuthHeaders ? await getAuthHeaders() : {};
+      if (headers.Authorization) {
+        const resp = await fetch('/api/v1/admin/coupons', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...headers },
+          body: JSON.stringify(nextCoupon),
+        });
+        const payload = await resp.json().catch(() => null);
+        if (!resp.ok) {
+          onNotifyToast(payload?.error || 'Admin permission required to toggle coupons.');
+          return;
+        }
+      }
+      onUpsertCoupon(nextCoupon);
+      onNotifyToast(`${nextCoupon.code} marked ${nextCoupon.isActive ? 'ACTIVE' : 'INACTIVE'}.`);
     } catch {
-      // keep responsive UI state
+      onNotifyToast('Network error toggling coupon status.');
     }
   };
 
@@ -563,9 +592,10 @@ export const AdminDashboardModal: React.FC<AdminDashboardModalProps> = ({
                       className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/50 flex items-center justify-between gap-3"
                     >
                       <div className="flex items-center gap-3 min-w-0">
-                        <img
+                        <SafeImage
                           src={p.image}
                           alt={p.title}
+                          compactFallback
                           className="w-10 h-10 rounded-lg object-cover border border-slate-200 dark:border-slate-700 shrink-0"
                         />
                         <div className="min-w-0">

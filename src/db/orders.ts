@@ -131,7 +131,7 @@ export async function getOrderOwnerUidByCode(orderCode: string): Promise<string 
     return rows[0]?.uid ?? null;
   } catch (error) {
     console.error('Database query failed in getOrderOwnerUidByCode:', error);
-    return null;
+    throw new Error('Database query failed. Please try again later.', { cause: error });
   }
 }
 

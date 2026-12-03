@@ -41,9 +41,7 @@ export async function syncUserRecordsToFirestore(params: {
   const publicPath = `users/${uid}/public/profile`;
   const privatePath = `users/${uid}/private/info`;
 
-  const safeRole: 'customer' | 'seller' = params.role === 'seller' ? 'seller' : 'customer';
   const safeName = sanitizeString(params.displayName || 'NEXORA Member', 120);
-  const safePoints = Math.max(0, Math.min(10000000, Math.trunc(params.loyaltyPoints || 0)));
 
   try {
     const publicRef = doc(db, 'users', uid, 'public', 'profile');
@@ -51,18 +49,15 @@ export async function syncUserRecordsToFirestore(params: {
     if (existingPublic.exists()) {
       await updateDoc(publicRef, {
         displayName: safeName,
-        role: safeRole,
-        tier: params.tier,
-        loyaltyPoints: safePoints,
         updatedAt: serverTimestamp(),
       });
     } else {
       await setDoc(publicRef, {
         uid,
         displayName: safeName,
-        role: safeRole,
-        tier: params.tier,
-        loyaltyPoints: safePoints,
+        role: 'customer',
+        tier: 'Silver',
+        loyaltyPoints: 0,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });

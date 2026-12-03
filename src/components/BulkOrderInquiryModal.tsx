@@ -2,12 +2,9 @@ import React, { useState } from 'react';
 import {
   X,
   Building2,
-  TrendingDown,
-  ShieldCheck,
   CheckCircle2,
   Layers,
   Send,
-  Sparkles,
   Phone,
   Mail,
   User,
@@ -194,10 +191,10 @@ export const BulkOrderInquiryModal: React.FC<BulkOrderInquiryModalProps> = ({
                   </span>
                 </div>
                 <div className="flex items-center gap-2">
-                  <span className="px-2 py-0.5 rounded-full text-xs font-mono font-bold bg-indigo-600 text-white shadow-xs">
+                  <span className="px-2 py-0.5 rounded-md text-xs font-mono font-bold bg-indigo-600 text-white shadow-xs">
                     {quantity} units
                   </span>
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
+                  <span className="px-2 py-0.5 rounded-md text-[10px] font-mono font-bold bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30">
                     {discountPercent}% OFF
                   </span>
                 </div>

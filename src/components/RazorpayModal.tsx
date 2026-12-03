@@ -8,8 +8,6 @@ import {
   Banknote,
   CheckCircle2,
   Lock,
-  ArrowRight,
-  Smartphone,
   Check,
   AlertCircle,
   Loader2,
@@ -19,7 +17,6 @@ import {
   FileText,
   Gift,
   Wallet,
-  PlusCircle,
   Sparkles,
   Zap,
   Mic,
@@ -1103,7 +1100,7 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
                       <Wallet className="w-4 h-4 text-cyan-500" />
                       <span className="text-xs font-bold text-slate-900 dark:text-white">NexWallet 1-Tap Checkout</span>
                     </div>
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 flex items-center gap-1">
+                    <span className="px-2 py-0.5 rounded-md text-[10px] font-mono font-bold bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30 flex items-center gap-1">
                       <Zap className="w-3 h-3 fill-emerald-500" /> Instant
                     </span>
                   </div>

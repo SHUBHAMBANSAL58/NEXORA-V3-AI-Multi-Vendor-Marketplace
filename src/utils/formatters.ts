@@ -47,3 +47,17 @@ export function filterItemsByQuery<T extends { title: string; category?: string;
     return titleMatch || categoryMatch || brandMatch;
   });
 }
+
+/**
+ * Escapes HTML special characters to neutralize XSS when building map markers or HTML templates.
+ */
+export function escapeHtml(value: unknown): string {
+  const str = String(value ?? '');
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+    .replace(/`/g, '&#96;');
+}

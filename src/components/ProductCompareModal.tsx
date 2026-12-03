@@ -1,5 +1,5 @@
 import React from 'react';
-import { X, Check, Trash2, ShoppingBag, ArrowLeftRight, Star, ShieldCheck, Truck } from 'lucide-react';
+import { X, Trash2, ShoppingBag, ArrowLeftRight, Star, Truck } from 'lucide-react';
 import { CatalogProduct } from '../types/index.js';
 import { formatCurrencyINR } from '../utils/formatters.js';
 import { buildSpecificationMatrix } from '../utils/commerceFeatures.js';

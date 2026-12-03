@@ -108,7 +108,7 @@ export const AchievementBadges: React.FC<AchievementBadgesProps> = ({
         <div className="flex items-center gap-1.5 font-semibold text-slate-900 dark:text-white">
           <Sparkles className="w-4 h-4 text-amber-500 animate-pulse" />
           <span>Profile Achievement Badges</span>
-          <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-cyan-100 dark:bg-cyan-950/80 text-cyan-700 dark:text-cyan-300 border border-cyan-300/40">
+          <span className="text-[10px] font-mono px-2 py-0.5 rounded-md bg-cyan-100 dark:bg-cyan-950/80 text-cyan-700 dark:text-cyan-300 border border-cyan-300/40">
             {unlockedCount} / {badges.length} Unlocked
           </span>
         </div>

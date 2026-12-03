@@ -140,6 +140,10 @@ service cloud.firestore {
         && isValidId(docId)
         && docId == 'profile'
         && isValidPublicProfile(incoming(), userId)
+        && (
+          isAdmin() ||
+          (incoming().role == 'customer' && incoming().tier == 'Silver' && incoming().loyaltyPoints == 0)
+        )
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isVerifiedUser()
@@ -153,7 +157,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           isAdmin() ||
-          (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'tier', 'loyaltyPoints', 'updatedAt']))
+          (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']))
         );
       allow delete: if isVerifiedUser() && (isOwner(userId) || isAdmin()) && isValidId(userId) && isValidId(docId);
     }

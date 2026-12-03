@@ -558,7 +558,10 @@ export class DatabaseEngine {
     hsnCode?: string;
     tags?: string[];
   }): Promise<DBProduct> {
-    const seller = this.sellers.find((s) => s.id === input.sellerId) || this.sellers[0];
+    const seller = this.sellers.find((s) => s.id === input.sellerId);
+    if (!seller) {
+      throw new Error(`Unknown or unauthorized seller storefront: ${input.sellerId}`);
+    }
     const id = `p-vnd-${Date.now().toString(36)}`;
     const slug = `${input.title
       .toLowerCase()

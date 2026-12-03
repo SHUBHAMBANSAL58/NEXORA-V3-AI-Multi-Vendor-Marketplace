@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx --test src/utils/formatters.test.ts src/utils/commerceFeatures.test.ts src/utils/spendingTrends.test.ts src/utils/imageLoader.test.ts src/utils/pdfInvoiceExporter.test.ts src/utils/courierLiveMap.test.ts src/utils/voiceCheckoutCommands.test.ts src/db/config.test.ts src/server/orchestrator.test.ts src/server/marketplace.test.ts"
+    "test": "tsx --test src/utils/formatters.test.ts src/utils/commerceFeatures.test.ts src/utils/spendingTrends.test.ts src/utils/imageLoader.test.ts src/utils/pdfInvoiceExporter.test.ts src/utils/courierLiveMap.test.ts src/utils/voiceCheckoutCommands.test.ts src/data/catalog.test.ts src/db/config.test.ts src/server/orchestrator.test.ts src/server/marketplace.test.ts src/server/runtimeConfig.test.ts firestore.rules.test.ts"
   },
   "dependencies": {
     "@firebase/eslint-plugin-security-rules": "^0.0.2",

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { X, Trash2, ShoppingBag, ArrowRight, ShieldCheck, Tag, Check, AlertCircle, Percent } from 'lucide-react';
+import { X, Trash2, ShoppingBag, ArrowRight, ShieldCheck, Tag, Check, AlertCircle } from 'lucide-react';
 import { ProductVariant, PromoDiscount } from '../types/index.js';
 import { formatCurrencyINR } from '../utils/formatters.js';
 import { validatePromoCode, calculateCartTotals } from '../utils/commerceFeatures.js';

@@ -805,6 +805,19 @@ export function buildProductFaqSchema(
 }
 
 /**
+ * Safely serializes structured data for inline <script type="application/ld+json">
+ * by escaping HTML-significant characters so user-submitted content cannot break out of script tags.
+ */
+export function serializeJsonLdSafe(data: unknown): string {
+  return JSON.stringify(data)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+}
+
+/**
  * Computes exact per-category product counts (and total under 'all') from a product catalog
  */
 export function calculateCategoryProductCounts(
@@ -836,13 +849,18 @@ export function applyOrderWalletAndPoints(params: {
   earnedPoints: number;
   redeemedPoints: number;
 } {
-  const safeWallet = Math.max(0, params.currentWalletPaise);
-  const safeDeduction = Math.max(0, params.walletDeductionPaise || 0);
+  const safeOrderTotal = Math.max(0, Math.round(params.orderTotalPaise));
+  const safeWallet = Math.max(0, Math.round(params.currentWalletPaise));
+  const maxWalletAllowed = Math.min(safeWallet, safeOrderTotal);
+  const safeDeduction = Math.min(maxWalletAllowed, Math.max(0, Math.round(params.walletDeductionPaise || 0)));
   const nextWalletPaise = Math.max(0, safeWallet - safeDeduction);
 
-  const safePoints = Math.max(0, params.currentPoints);
-  const redeemedPoints = Math.min(safePoints, Math.max(0, params.pointsRedeemed || 0));
-  const earnedPoints = calculateLoyaltyPoints(params.orderTotalPaise);
+  const safePoints = Math.max(0, Math.trunc(params.currentPoints));
+  // 10 points = ₹1.00 (100 paise) => 1 point = 10 paise; never redeem more than order total allows
+  const maxRedeemableForOrder = Math.floor(safeOrderTotal / 10);
+  const requestedPoints = Math.max(0, Math.trunc(params.pointsRedeemed || 0));
+  const redeemedPoints = Math.min(safePoints, maxRedeemableForOrder, requestedPoints);
+  const earnedPoints = calculateLoyaltyPoints(safeOrderTotal);
   const nextPoints = Math.max(0, safePoints - redeemedPoints) + earnedPoints;
 
   return {

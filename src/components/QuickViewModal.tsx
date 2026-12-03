@@ -19,7 +19,7 @@ import {
 import { CatalogProduct, UserReview, UserProfile, BulkOrderInquiry } from '../types/index.js';
 import { formatCurrencyINR, calculateDiscountPercentage } from '../utils/formatters.js';
 import { buildProductImageCandidates } from '../utils/imageLoader.js';
-import { buildProductFaqSchema, ProductFaqItem } from '../utils/commerceFeatures.js';
+import { buildProductFaqSchema, ProductFaqItem, serializeJsonLdSafe } from '../utils/commerceFeatures.js';
 import { CustomerReviews } from './CustomerReviews.js';
 import { SocialSharePanel } from './SocialSharePanel.js';
 import { BulkOrderInquiryModal } from './BulkOrderInquiryModal.js';
@@ -158,6 +158,9 @@ export const QuickViewModal: React.FC<QuickViewModalProps> = ({
       onClick={onClose}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={product.title}
         className="relative w-full max-w-4xl bg-white dark:bg-[#0c121e] border border-slate-200 dark:border-slate-800 rounded-3xl shadow-2xl overflow-y-auto md:overflow-hidden flex flex-col md:flex-row max-h-[92vh] text-slate-800 dark:text-slate-100"
         onClick={(e) => e.stopPropagation()}
       >
@@ -451,7 +454,7 @@ export const QuickViewModal: React.FC<QuickViewModalProps> = ({
                 <div className="pt-2 space-y-3">
                   <script
                     type="application/ld+json"
-                    dangerouslySetInnerHTML={{ __html: JSON.stringify(faqSchema) }}
+                    dangerouslySetInnerHTML={{ __html: serializeJsonLdSafe(faqSchema) }}
                   />
                   <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 flex items-center gap-1.5">
                     <HelpCircle className="w-3.5 h-3.5 text-cyan-700 dark:text-cyan-400" />

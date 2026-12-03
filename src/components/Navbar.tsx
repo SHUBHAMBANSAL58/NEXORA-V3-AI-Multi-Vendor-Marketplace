@@ -162,7 +162,14 @@ export const Navbar: React.FC<NavbarProps> = ({
           {/* ZONE 1: BRAND LOGO */}
           <div className="flex items-center gap-2 sm:gap-3 shrink-0">
             <a
-              href="/"
+              href="#top"
+              onClick={(e) => {
+                e.preventDefault();
+                setSearchQuery('');
+                onSearchSubmit?.('');
+                onSelectCategory?.('all');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
               className="group flex items-center gap-2 sm:gap-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-500 rounded-lg p-0.5 sm:p-1"
               aria-label="NEXORA Home"
             >

@@ -3,23 +3,19 @@ import {
   X,
   User,
   Mail,
-  Lock,
   Phone,
   ShieldCheck,
   Package,
   MapPin,
-  Heart,
   Plus,
   Trash2,
   CheckCircle2,
-  Clock,
   Truck,
   ArrowRight,
   LogOut,
   Building,
   Store,
   ChevronRight,
-  ExternalLink,
   Award,
   Crown,
   Gift,
@@ -381,14 +377,11 @@ export const UserAccount: React.FC<UserAccountProps> = ({
     }
   }, [isOpen, initialTab, currentUser.id]);
   
-  // Auth Form State
+  // Sandbox Preview Profile Switch State
   const [loginEmail, setLoginEmail] = useState('bansalshubham662@gmail.com');
-  const [loginPassword, setLoginPassword] = useState('••••••••••••');
   const [regName, setRegName] = useState('');
   const [regEmail, setRegEmail] = useState('');
   const [regPhone, setRegPhone] = useState('');
-  const [regPassword, setRegPassword] = useState('');
-  const [regRole, setRegRole] = useState<'customer' | 'seller'>('customer');
   const [authSuccessMsg, setAuthSuccessMsg] = useState<string | null>(null);
 
   // Profile Edit State
@@ -574,35 +567,42 @@ export const UserAccount: React.FC<UserAccountProps> = ({
     onUpdateUser(user);
     setEditName(user.name);
     setEditPhone(user.phone || '');
-    setAuthSuccessMsg(`Logged in successfully as ${user.name} (${user.role.toUpperCase()})`);
+    setAuthSuccessMsg(
+      `Loaded local UI preview profile: ${user.name} (${user.role.toUpperCase()}). Use Google Sign-In for verified server access.`
+    );
     setActiveTab('profile');
-    setTimeout(() => setAuthSuccessMsg(null), 3000);
+    setTimeout(() => setAuthSuccessMsg(null), 3500);
   };
 
   const handleLoginSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const found = Object.values(DEMO_USERS).find(
-      (u) => u.email.toLowerCase() === loginEmail.toLowerCase()
-    ) || {
+    const cleanEmail = loginEmail.trim().toLowerCase();
+    const matchedDemo = Object.values(DEMO_USERS).find(
+      (u) => u.email.toLowerCase() === cleanEmail
+    );
+    const previewUser: UserProfile = matchedDemo || {
       ...DEMO_USERS.customer,
-      email: loginEmail,
-      name: loginEmail.split('@')[0],
+      role: 'customer',
+      email: cleanEmail,
+      name: cleanEmail.split('@')[0] || 'Guest Preview',
     };
-    onUpdateUser(found);
-    setAuthSuccessMsg(`Welcome back, ${found.name}!`);
+    onUpdateUser(previewUser);
+    setAuthSuccessMsg(
+      `Loaded local UI preview for ${previewUser.email}. Sign in with Google for verified DB persistence.`
+    );
     setActiveTab('profile');
-    setTimeout(() => setAuthSuccessMsg(null), 3000);
+    setTimeout(() => setAuthSuccessMsg(null), 3500);
   };
 
   const handleRegisterSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!regName || !regEmail) return;
+    if (!regName.trim() || !regEmail.trim()) return;
     const newUser: UserProfile = {
       id: `usr-${Date.now()}`,
-      name: regName,
-      email: regEmail,
-      phone: regPhone,
-      role: regRole,
+      name: regName.trim(),
+      email: regEmail.trim().toLowerCase(),
+      phone: regPhone.trim(),
+      role: 'customer',
       cartCount: 0,
       wishlistCount: 0,
       loyaltyPoints: 0,
@@ -610,8 +610,8 @@ export const UserAccount: React.FC<UserAccountProps> = ({
       addresses: [
         {
           id: `addr-${Date.now()}`,
-          name: regName,
-          phone: regPhone || '+91 98765 00000',
+          name: regName.trim(),
+          phone: regPhone.trim() || '+91 98765 00000',
           street: '1st Cross, Indiranagar',
           city: 'Bengaluru',
           state: 'Karnataka',
@@ -622,9 +622,11 @@ export const UserAccount: React.FC<UserAccountProps> = ({
       orders: [],
     };
     onUpdateUser(newUser);
-    setAuthSuccessMsg(`Account created successfully for ${newUser.name}`);
+    setAuthSuccessMsg(
+      `Created local Customer preview for ${newUser.name}. Apply in Seller Central after Google Sign-In to become a verified vendor.`
+    );
     setActiveTab('profile');
-    setTimeout(() => setAuthSuccessMsg(null), 3000);
+    setTimeout(() => setAuthSuccessMsg(null), 4000);
   };
 
   const handleSaveProfile = (e: React.FormEvent) => {
@@ -843,7 +845,7 @@ export const UserAccount: React.FC<UserAccountProps> = ({
                       {userBadges.filter((b) => b.unlocked).slice(0, 2).map((b) => (
                         <span
                           key={b.id}
-                          className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-400/30 flex items-center gap-1 shadow-2xs"
+                          className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-400/30 flex items-center gap-1 shadow-2xs"
                         >
                           <Award className="w-3 h-3 text-amber-500" />
                           <span>{b.title}</span>
@@ -1452,7 +1454,7 @@ export const UserAccount: React.FC<UserAccountProps> = ({
                   <h3 className="text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-2">
                     <span>My Orders & Invoices</span>
                     {currentUser.orders.length > 0 && (
-                      <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-cyan-100 dark:bg-cyan-950/60 text-cyan-700 dark:text-cyan-300">
+                      <span className="text-[10px] font-mono px-2 py-0.5 rounded-md bg-cyan-100 dark:bg-cyan-950/60 text-cyan-700 dark:text-cyan-300">
                         {currentUser.orders.length}
                       </span>
                     )}
@@ -2046,10 +2048,13 @@ export const UserAccount: React.FC<UserAccountProps> = ({
                 )}
               </div>
 
-              <form onSubmit={handleLoginSubmit} className="space-y-3 text-xs">
+              <form onSubmit={handleLoginSubmit} className="space-y-3 text-xs pt-2 border-t border-slate-200 dark:border-slate-800">
+                <p className="text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                  Local UI Preview Profile (Email-only preview; backend roles require Google Sign-In above)
+                </p>
                 <div>
                   <label className="block text-slate-700 dark:text-slate-300 font-medium mb-1">
-                    Email Address
+                    Preview Email Address
                   </label>
                   <div className="relative">
                     <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
@@ -2063,44 +2068,11 @@ export const UserAccount: React.FC<UserAccountProps> = ({
                   </div>
                 </div>
 
-                <div>
-                  <label className="block text-slate-700 dark:text-slate-300 font-medium mb-1">
-                    Password
-                  </label>
-                  <div className="relative">
-                    <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-                    <input
-                      type="password"
-                      value={loginPassword}
-                      onChange={(e) => setLoginPassword(e.target.value)}
-                      className="w-full pl-9 pr-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 focus:outline-none focus:ring-2 focus:ring-cyan-500"
-                      required
-                    />
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between text-xs pt-1">
-                  <label className="flex items-center gap-1.5 text-slate-600 dark:text-slate-400 cursor-pointer">
-                    <input type="checkbox" defaultChecked className="rounded border-slate-300 text-cyan-600 focus:ring-cyan-500" />
-                    <span>Remember this device</span>
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAuthSuccessMsg(`Password reset instructions sent to ${loginEmail || currentUser.email}.`);
-                      setTimeout(() => setAuthSuccessMsg(null), 3500);
-                    }}
-                    className="text-cyan-700 dark:text-cyan-400 hover:underline cursor-pointer"
-                  >
-                    Forgot password?
-                  </button>
-                </div>
-
                 <button
                   type="submit"
                   className="w-full mt-2 py-2.5 px-4 text-xs font-semibold text-white bg-slate-900 dark:bg-cyan-500 dark:text-slate-950 rounded-xl hover:opacity-90 transition-opacity cursor-pointer flex items-center justify-center gap-2 shadow-md"
                 >
-                  <span>Sign In to NEXORA</span>
+                  <span>Load Local UI Preview Profile</span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               </form>
@@ -2108,7 +2080,7 @@ export const UserAccount: React.FC<UserAccountProps> = ({
               {/* Demo Logins */}
               <div className="pt-4 border-t border-slate-200 dark:border-slate-800">
                 <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-2 text-center">
-                  Or Instant Demo Stakeholder Logins:
+                  Or Instant UI Preview Profiles (Client-Only):
                 </p>
                 <div className="grid grid-cols-3 gap-2">
                   <button
@@ -2145,10 +2117,10 @@ export const UserAccount: React.FC<UserAccountProps> = ({
             <div className="max-w-md mx-auto space-y-4">
               <div className="text-center">
                 <h3 className="text-base font-semibold text-slate-900 dark:text-white">
-                  Create your NEXORA Account
+                  Create Local Buyer Profile
                 </h3>
                 <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
-                  Join India's next-generation curated commerce ecosystem.
+                  Creates a local Customer preview profile. To persist orders or apply as a Verified Seller, sign in with Google in the Login tab.
                 </p>
               </div>
 
@@ -2203,70 +2175,15 @@ export const UserAccount: React.FC<UserAccountProps> = ({
                   </div>
                 </div>
 
-                <div>
-                  <label className="block text-slate-700 dark:text-slate-300 font-medium mb-1">
-                    Choose Account Role
-                  </label>
-                  <div className="grid grid-cols-2 gap-2">
-                    <label
-                      className={`p-2.5 rounded-lg border text-center cursor-pointer transition-colors ${
-                        regRole === 'customer'
-                          ? 'border-cyan-500 bg-cyan-50/50 dark:bg-cyan-950/40 text-cyan-900 dark:text-cyan-200 font-semibold'
-                          : 'border-slate-200 dark:border-slate-800'
-                      }`}
-                    >
-                      <input
-                        type="radio"
-                        name="regRole"
-                        value="customer"
-                        checked={regRole === 'customer'}
-                        onChange={() => setRegRole('customer')}
-                        className="sr-only"
-                      />
-                      <span>Customer / Buyer</span>
-                    </label>
-                    <label
-                      className={`p-2.5 rounded-lg border text-center cursor-pointer transition-colors ${
-                        regRole === 'seller'
-                          ? 'border-cyan-500 bg-cyan-50/50 dark:bg-cyan-950/40 text-cyan-900 dark:text-cyan-200 font-semibold'
-                          : 'border-slate-200 dark:border-slate-800'
-                      }`}
-                    >
-                      <input
-                        type="radio"
-                        name="regRole"
-                        value="seller"
-                        checked={regRole === 'seller'}
-                        onChange={() => setRegRole('seller')}
-                        className="sr-only"
-                      />
-                      <span>Verified Seller / Brand</span>
-                    </label>
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-slate-700 dark:text-slate-300 font-medium mb-1">
-                    Set Secure Password
-                  </label>
-                  <div className="relative">
-                    <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-                    <input
-                      type="password"
-                      placeholder="Minimum 8 characters"
-                      value={regPassword}
-                      onChange={(e) => setRegPassword(e.target.value)}
-                      className="w-full pl-9 pr-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 focus:outline-none focus:ring-2 focus:ring-cyan-500"
-                      required
-                    />
-                  </div>
+                <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 text-[11px] text-slate-600 dark:text-slate-400">
+                  Accounts start with <strong className="text-slate-900 dark:text-slate-200">Customer</strong> role. Seller privileges are granted exclusively after GSTIN onboarding and Admin approval.
                 </div>
 
                 <button
                   type="submit"
                   className="w-full mt-2 py-2.5 px-4 text-xs font-semibold text-white bg-cyan-600 hover:bg-cyan-500 rounded-xl transition-colors cursor-pointer flex items-center justify-center gap-2 shadow-md"
                 >
-                  <span>Complete Registration</span>
+                  <span>Create Customer Preview Profile</span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               </form>
